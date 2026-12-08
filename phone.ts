@@ -16,19 +16,18 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
-import { homedir, hostname, networkInterfaces } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { renderUnicodeCompact } from "uqr";
 import {
-  BRAIN, SYSTEM, WORK, brainModel, checkVoice, speechQueue, voiceNote, catchphrase, cutSentences, deltas, earsModel, forSpeech, preflight, synthesize, transcribe,
-isIdentityLine,
+  SYSTEM, WORK, brainModel, checkVoice, earsModel, forSpeech, preflight, qwenStream, speechFilter, speechQueue, synthesize, transcribe,
+  type Turn,
 } from "./talk.ts";
-import { PERSONA, STATE_DIR } from "./config.ts";
-import { BRAINS, brainMissing, forgetThread, isBrain, runAgent, type BrainId } from "./brains.ts";
+import { HOME, PERSONA, STATE_DIR } from "./config.ts";
+import { BRAINS, brainMissing, isBrain, readLines, runAgent, type BrainId } from "./brains.ts";
 
 const PORT = Number(process.env.AGENT_TALK_PHONE_PORT ?? 8443);
 const CA_PORT = Number(process.env.AGENT_TALK_CA_PORT ?? 8080);
-const DIR = STATE_DIR;
 export const MAX_UPLOAD = 4 * 1024 * 1024;   // ~60 s of phone Opus is ~0.5 MB
 const MAX_SESSIONS = 8;
 
@@ -52,7 +51,7 @@ export const NAME_CONSTRAINTS = "nameConstraints=critical," + [
 ].join(",");
 
 /** One CA (installed on the phone once), a server cert per start for today's addresses. */
-export function certs(addrs: string[], dir = DIR) {
+export function certs(addrs: string[], dir = STATE_DIR) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const caKey = join(dir, "ca.key"), caPem = join(dir, "ca.pem"), caDer = join(dir, "agent-talk-ca.crt");
   if (existsSync(caPem) && !run(["openssl", "x509", "-in", caPem, "-noout", "-text"]).includes("Name Constraints")) {
@@ -82,7 +81,7 @@ export function certs(addrs: string[], dir = DIR) {
 }
 
 /** The phone's secret: made once, owner-only, never sent anywhere but the URL fragment shown on the Mac. */
-export function token(dir = DIR): string {
+export function token(dir = STATE_DIR): string {
   const f = join(dir, "token");
   if (!existsSync(f)) writeFileSync(f, Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url"), { mode: 0o600 });
   return readFileSync(f, "utf8").trim();
@@ -120,7 +119,6 @@ async function decode(src: string, wav: string, demuxer: string): Promise<boolea
   return code === 0;
 }
 
-type Turn = { role: "user" | "assistant"; content: string };
 const sessions = new Map<string, Turn[]>();
 function historyFor(id: string): Turn[] {
   let h = sessions.get(id);
@@ -136,7 +134,7 @@ let turns = 0, busy = false;
 export const HERMES = process.env.AGENT_TALK_HERMES_URL ?? "http://127.0.0.1:8642";
 const WORK_INSTRUCTIONS =
   `This turn is spoken aloud to ${PERSONA.user} through a phone, so the reply is heard instead of read. ` +
-  `Do the real work with your tools as usual. Anything about this Mac (paths, the working directory, files, processes, time, what is installed) you check with a tool before answering, never from memory or a guess; this is a Mac, and home is ${homedir()}. Then answer in one to three short, plain spoken sentences with the result: ` +
+  `Do the real work with your tools as usual. Anything about this Mac (paths, the working directory, files, processes, time, what is installed) you check with a tool before answering, never from memory or a guess; this is a Mac, and home is ${HOME}. Then answer in one to three short, plain spoken sentences with the result: ` +
   "no markdown, lists, tables, code, file dumps, identity line, or closer line. If there is detail worth reading, say it is on the screen. " +
   `The words come through speech-to-text, so names may be mangled. Code lives in ${PERSONA.codeDirs.join(" and ")}: ` +
   "look there first, and never search the whole home folder or ~/Library, which trips macOS privacy prompts nobody is at the Mac to answer." +
@@ -145,7 +143,7 @@ const TALK_NOTE = "\n- In this mode you have no tools and cannot see files or ru
 
 /** Hermes's API key, read from its own .env at startup and never logged. */
 function hermesKey(): string | null {
-  try { return readFileSync(join(homedir(), ".hermes/.env"), "utf8").match(/^API_SERVER_KEY=(.+)$/m)?.[1].trim() ?? null; }
+  try { return readFileSync(join(HOME, ".hermes/.env"), "utf8").match(/^API_SERVER_KEY=(.+)$/m)?.[1].trim() ?? null; }
   catch { return null; }
 }
 const HERMES_KEY = hermesKey();
@@ -163,27 +161,6 @@ async function ensureHermes(): Promise<boolean> {
 /** What the agent is doing right now in work mode, so the phone can approve or stop it (a Hermes run or a CLI agent). */
 let current: { runId?: string; abort?: AbortController; approval?: { prompt_id: string; execution_generation: number } } | null = null;
 
-
-/**
- * Turns a growing reply into speakable sentences: fenced code is never read aloud, the 🗣️ closer
- * (a summary of what was just said) and Hermes's identity line are dropped.
- */
-export function speechFilter() {
-  let full = "", consumed = 0;
-  const clean = () => full.replace(/```[\s\S]*?(```|$)/g, " It is on your screen. ").split("🗣️")[0];
-  const pick = (s: string[]) => s.map(x => x.replace(/\s+/g, " ").trim()).filter(x => x && !isIdentityLine(x));
-  return {
-    push(delta: string): string[] {
-      full += delta;
-      const pending = clean().slice(consumed);
-      const [sentences, rest] = cutSentences(pending);
-      consumed += pending.length - rest.length;
-      return pick(sentences);
-    },
-    flush(): string[] { const rest = clean().slice(consumed); consumed += rest.length; return pick(rest.trim() ? [rest] : []); },
-    get text() { return full; },
-  };
-}
 
 /** One spoken turn: phone audio in, NDJSON out (heard, tool/approval notes, audio per sentence in order, reply). */
 async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", earsId: string, brainId: string,
@@ -234,17 +211,16 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
         console.log(`\nyou (${mode === "work" ? `work · ${brain}` : mode}):  ${heard}`);
         if (!heard) { send({ type: "done" }); return; }
         const speech = speechFilter();
-        let reply = "";
+        let reply = "", cued = false;
+        const onTool = (tool: string, preview: string) => {
+          send({ type: "tool", tool, preview: preview.slice(0, 160) });
+          console.log(`      ⚙ ${tool}: ${preview.slice(0, 120)}`);
+          if (!cued && said === 0) { cued = true; cue(cues.busy, "One sec."); }
+        };
 
         if (mode === "talk") {
           history.push({ role: "user", content: heard });
-          const r = await fetch(`${BRAIN}/v1/chat/completions`, {
-            method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ model: brainId, stream: true, temperature: 0.8, max_tokens: 400,
-              messages: [{ role: "system", content: SYSTEM + TALK_NOTE }, ...history.slice(-20)] }),
-          });
-          if (!r.ok || !r.body) throw new Error(`brain ${r.status}`);
-          for await (const delta of deltas(r.body)) speech.push(delta).forEach(say);
+          for await (const delta of await qwenStream(brainId, SYSTEM + TALK_NOTE, history)) speech.push(delta).forEach(say);
           speech.flush().forEach(say);
           reply = speech.text.trim();
           history.push({ role: "assistant", content: reply });
@@ -252,18 +228,13 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
           // Claude Code or Codex: the same spoken-turn rules, their own tools and permissions.
           const abort = new AbortController();
           current = { abort };
-          let cued = false, failed = false;
+          let failed = false;
           for await (const ev of runAgent(brain, heard, session, WORK_INSTRUCTIONS, abort.signal)) {
             if (ev.type === "delta") speech.push(ev.text).forEach(say);
-            else if (ev.type === "tool") {
-              send({ type: "tool", tool: ev.tool, preview: ev.preview.slice(0, 160) });
-              console.log(`      ⚙ ${ev.tool}: ${ev.preview.slice(0, 120)}`);
-              if (!cued && said === 0) { cued = true; cue(cues.busy, "One sec."); }
-            } else { failed = !!ev.failed; reply = (ev.text || speech.text).trim(); }
+            else if (ev.type === "tool") onTool(ev.tool, ev.preview);
+            else { failed = !!ev.failed; reply = (ev.text || speech.text).trim(); }
           }
-          speech.flush().forEach(say);
           if (!reply) reply = speech.text.trim() || (abort.signal.aborted ? "Stopped." : failed ? "That run failed." : "");
-          if (said === 0 && reply) say(reply.split("🗣️")[0]);
         } else {
           if (!HERMES_KEY) throw new Error("API_SERVER_KEY missing from ~/.hermes/.env");
           if (!(await ensureHermes())) throw new Error("Hermes gateway did not come up");
@@ -275,36 +246,31 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
           const ev = await fetch(`${HERMES}/v1/runs/${run_id}/events`, { headers: hermesHeaders() });
           if (!ev.ok || !ev.body) throw new Error(`hermes events ${ev.status}`);
           const reader = ev.body.pipeThrough(new TextDecoderStream()).getReader();
-          let buf = "", cued = false, ended = false;
-          for (let c = await reader.read(); !c.done && !ended; c = await reader.read()) {
-            buf += c.value;
-            const lines = buf.split("\n"); buf = lines.pop() ?? "";
-            for (const line of lines) {
-              if (!line.startsWith("data:")) continue;
-              let d: any; try { d = JSON.parse(line.slice(5)); } catch { continue; }
-              switch (d.event) {
-                case "message.delta": speech.push(String(d.delta ?? "")).forEach(say); break;
-                case "tool.started":
-                  send({ type: "tool", tool: d.tool, preview: String(d.preview ?? "").slice(0, 160) });
-                  console.log(`      ⚙ ${d.tool}: ${String(d.preview ?? "").slice(0, 120)}`);
-                  if (!cued && said === 0) { cued = true; cue(cues.busy, "One sec."); }
-                  break;
-                case "approval.request":
-                  current = { runId: run_id, approval: { prompt_id: d.prompt_id, execution_generation: d.execution_generation } };
-                  send({ type: "approval", command: String(d.command ?? "").slice(0, 400), description: d.description ?? "" });
-                  console.log(`      ⏸ approval needed: ${d.command}`);
-                  cue(cues.approval, "I need your OK on your screen.");
-                  break;
-                case "approval.settled": if (current) current.approval = undefined; send({ type: "approval.settled" }); break;
-                case "run.completed": reply = String(d.output ?? speech.text).trim(); ended = true; break;
-                case "run.failed": case "run.cancelled": case "run.error":
-                  reply = speech.text.trim() || (d.event === "run.cancelled" ? "Stopped." : "That run failed.");
-                  if (d.event !== "run.cancelled") console.error(`hermes: ${JSON.stringify(d).slice(0, 300)}`);
-                  ended = true; break;
-              }
+          let ended = false;
+          for await (const line of readLines(reader)) {
+            if (!line.startsWith("data:")) continue;
+            let d: any; try { d = JSON.parse(line.slice(5)); } catch { continue; }
+            switch (d.event) {
+              case "message.delta": speech.push(String(d.delta ?? "")).forEach(say); break;
+              case "tool.started": onTool(String(d.tool), String(d.preview ?? "")); break;
+              case "approval.request":
+                current = { runId: run_id, approval: { prompt_id: d.prompt_id, execution_generation: d.execution_generation } };
+                send({ type: "approval", command: String(d.command ?? "").slice(0, 400), description: d.description ?? "" });
+                console.log(`      ⏸ approval needed: ${d.command}`);
+                cue(cues.approval, "I need your OK on your screen.");
+                break;
+              case "approval.settled": if (current) current.approval = undefined; send({ type: "approval.settled" }); break;
+              case "run.completed": reply = String(d.output ?? speech.text).trim(); ended = true; break;
+              case "run.failed": case "run.cancelled": case "run.error":
+                reply = speech.text.trim() || (d.event === "run.cancelled" ? "Stopped." : "That run failed.");
+                if (d.event !== "run.cancelled") console.error(`hermes: ${JSON.stringify(d).slice(0, 300)}`);
+                ended = true; break;
             }
+            if (ended) break;
           }
           try { await reader.cancel(); } catch { /* closed */ }
+        }
+        if (mode === "work") {
           speech.flush().forEach(say);
           if (said === 0 && reply) say(reply.split("🗣️")[0]);
         }
@@ -532,14 +498,14 @@ const CA_PAGE = `<!doctype html><meta name="viewport" content="width=device-widt
 
 if (import.meta.main) {
   await preflight();
-  await checkVoice();
+  const voiceNote = await checkVoice();
   const earsId = earsModel(), brainId = await brainModel();
   const addrs = lanAddresses();
   if (!addrs.length) { console.error("No LAN address: join Wi-Fi (or the phone's hotspot) first."); process.exit(1); }
   const { key, crt, caDer, fingerprint } = certs(addrs);
   const secret = token();
-  const hello = (await synthesize(catchphrase(), 0)).path;
-  console.log(`  ${voiceNote()}`);
+  const hello = (await synthesize(PERSONA.catchphrase, 0)).path;
+  console.log(`  ${voiceNote}`);
   // Short spoken cues, made once, so work mode never sits silent while tools run or an approval waits.
   const cues = { busy: (await synthesize("One sec.", 0)).path, approval: (await synthesize("I need your OK on your screen.", 0)).path };
   if (!HERMES_KEY) console.log("  work mode is off: add API_SERVER_KEY to ~/.hermes/.env");
@@ -557,9 +523,6 @@ if (import.meta.main) {
       if (!authorized(req, secret)) return h("unauthorized", { status: 401 });
       const session = (req.headers.get("x-agent-session") ?? "").slice(0, 64) || "default";
       if (pathname === "/hello") return h(Bun.file(hello), { headers: { "content-type": "audio/wav" } });
-      if (pathname === "/reset" && req.method === "POST") {
-        sessions.delete(session); for (const b of Object.keys(BRAINS) as BrainId[]) forgetThread(b, session); return h("ok");
-      }
       if (pathname === "/approve" && req.method === "POST") {
         const { choice } = await req.json().catch(() => ({})) as { choice?: string };
         const r = await approve(String(choice)); return h(await r.text(), { status: r.status });

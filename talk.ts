@@ -17,24 +17,23 @@
  * The brain streams; each finished sentence goes to the mouth at once and plays in order,
  * so the agent starts talking before the reply is fully written.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { brainMissing, runAgent } from "./brains.ts";
-import { PERSONA, personalityText } from "./config.ts";
+import { brainMissing, readLines, runAgent } from "./brains.ts";
+import { HOME, PERSONA, personalityText } from "./config.ts";
 import { openKeys, openMic, peak, saveWav } from "./ptt.ts";
 
 export const EARS = process.env.AGENT_TALK_EARS ?? "http://127.0.0.1:8890";
 export const BRAIN = process.env.AGENT_TALK_BRAIN ?? "http://127.0.0.1:8000";
 export const MOUTH = process.env.AGENT_TALK_MOUTH ?? "http://127.0.0.1:8880";
-const HOME = homedir();
 export const WORK = mkdtempSync(join(tmpdir(), "agent-talk-"));
 // Recordings and replies are private: remove them when the process ends, Ctrl-C included.
 process.on("exit", () => rmSync(WORK, { recursive: true, force: true }));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
 export function earsModel(): string {
   const root = join(HOME, ".cache/huggingface/hub/models--LiquidAI--LFM3-Omni-2B-MLX-4bit/snapshots");
-  const snap = Bun.spawnSync(["ls", root]).stdout.toString().trim().split("\n")[0];
+  const snap = readdirSync(root).sort()[0];
   return join(root, snap) + "/";
 }
 
@@ -71,15 +70,13 @@ export async function transcribe(wav: string, model: string): Promise<string> {
  * The persona's voice: an agent-voice VoiceDesign voice, designed from its description on every call.
  */
 export const VOICE_NAME = process.env.AGENT_TALK_VOICE ?? PERSONA.voice;
-/** Whether agent-voice knows the persona's voice; read once at startup. */
-export let voiceNote = () => "voice: unknown";
-export async function checkVoice() {
+/** Whether agent-voice knows the persona's voice, as one line for the startup log. */
+export async function checkVoice(): Promise<string> {
   try {
     const h = await (await fetch(`${MOUTH}/v1/health`)).json() as { voices?: string[] };
-    const known = (h.voices ?? []).includes(VOICE_NAME);
-    voiceNote = () => known ? `voice: ${VOICE_NAME}`
+    return (h.voices ?? []).includes(VOICE_NAME) ? `voice: ${VOICE_NAME}`
       : `voice: ${VOICE_NAME} is not an agent-voice voice (it has: ${(h.voices ?? []).join(", ")}); set "voice" in persona.json`;
-  } catch { /* preflight already named a dead mouth */ }
+  } catch { return "voice: unknown"; } // preflight already named a dead mouth
 }
 
 /** Speak one sentence: returns the wav path and how long synthesis took. */
@@ -125,22 +122,32 @@ export function cutSentences(buffer: string): [string[], string] {
   return [out, rest];
 }
 
-/** Text deltas from an OpenAI-style SSE stream; lines split across chunks are joined, bad lines skipped. */
+/** Text deltas from an OpenAI-style SSE stream; bad lines skipped. */
 export async function* deltas(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
-  let buf = "";
-  for (let c = await reader.read(); !c.done; c = await reader.read()) {
-    buf += c.value;
-    const lines = buf.split("\n");
-    buf = lines.pop() ?? "";
-    for (const line of lines) {
-      if (!line.startsWith("data: ") || line.includes("[DONE]")) continue;
-      try {
-        const d = JSON.parse(line.slice(6)).choices?.[0]?.delta?.content;
-        if (d) yield String(d);
-      } catch { /* a malformed event is skipped, never fatal */ }
-    }
+  for await (const line of readLines(body.pipeThrough(new TextDecoderStream()).getReader())) {
+    if (!line.startsWith("data: ") || line.includes("[DONE]")) continue;
+    try {
+      const d = JSON.parse(line.slice(6)).choices?.[0]?.delta?.content;
+      if (d) yield String(d);
+    } catch { /* a malformed event is skipped, never fatal */ }
   }
+}
+
+export type Turn = { role: "user" | "assistant"; content: string };
+
+/** One streamed reply from the local Qwen, given the last 20 turns. */
+export async function qwenStream(model: string, system: string, history: Turn[], signal?: AbortSignal): Promise<AsyncGenerator<string>> {
+  const r = await fetch(`${BRAIN}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      model, stream: true, temperature: 0.8, max_tokens: 400,
+      messages: [{ role: "system", content: system }, ...history.slice(-20)],
+    }),
+    signal,
+  });
+  if (!r.ok || !r.body) throw new Error(`brain ${r.status}`);
+  return deltas(r.body);
 }
 
 export type SpeechItem = { text: string; cue?: string };
@@ -184,7 +191,27 @@ export function forSpeech(text: string): string {
   return text.replace(/[*_`#>~]/g, "").replace(/\p{Extended_Pictographic}/gu, "").replace(/\s+/g, " ").trim();
 }
 
-type Turn = { role: "user" | "assistant"; content: string };
+/**
+ * Turns a growing reply into speakable sentences: fenced code is never read aloud, the 🗣️ closer
+ * (a summary of what was just said) and the identity line are dropped.
+ */
+export function speechFilter() {
+  let full = "", consumed = 0;
+  const clean = () => full.replace(/```[\s\S]*?(```|$)/g, " It is on your screen. ").split("🗣️")[0];
+  const pick = (s: string[]) => s.map(x => x.replace(/\s+/g, " ").trim()).filter(x => x && !isIdentityLine(x));
+  return {
+    push(delta: string): string[] {
+      full += delta;
+      const pending = clean().slice(consumed);
+      const [sentences, rest] = cutSentences(pending);
+      consumed += pending.length - rest.length;
+      return pick(sentences);
+    },
+    flush(): string[] { const rest = clean().slice(consumed); consumed += rest.length; return pick(rest.trim() ? [rest] : []); },
+    get text() { return full; },
+  };
+}
+
 const history: Turn[] = [];
 
 /** --brain claude|codex: a cloud agent thinks; anything else is the local Qwen. */
@@ -208,24 +235,10 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
   if (!heard) return;
   history.push({ role: "user", content: heard });
 
-  let stream: AsyncGenerator<string>;
-  if (MAC_BRAIN === "qwen") {
-    const r = await fetch(`${BRAIN}/v1/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: brainId, stream: true, temperature: 0.8, max_tokens: 400,
-        messages: [{ role: "system", content: SYSTEM }, ...history.slice(-20)],
-      }),
-      signal,
-    });
-    if (!r.ok || !r.body) throw new Error(`brain ${r.status}`);
-    stream = deltas(r.body);
-  } else stream = agentDeltas(heard, signal);
+  const stream = MAC_BRAIN === "qwen" ? await qwenStream(brainId, SYSTEM, history, signal) : agentDeltas(heard, signal);
 
   const speaking: Promise<{ path: string; ms: number }>[] = [];
   let tFirstToken = 0, tFirstSentence = 0, tFirstAudio = 0, ttsMs = 0, audioS = 0;
-  let pending = "", reply = "";
   let done = false;
   let playing: ReturnType<typeof Bun.spawn> | null = null;
   signal.addEventListener("abort", () => playing?.kill());
@@ -245,19 +258,23 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
   })();
   // One voice model, as few calls as possible; the next batch synthesizes while this one plays.
   const mouth = speechQueue(async text => { const job = synthesize(text, speaking.length); speaking.push(job); await job; });
-  const say = (s: string) => { if (signal.aborted) return; const t = forSpeech(s.split("🗣️")[0]); if (t && !isIdentityLine(t)) mouth.push({ text: t }); };
+  const say = (s: string) => {
+    if (signal.aborted) return;
+    if (!tFirstSentence) tFirstSentence = performance.now();
+    const t = forSpeech(s);
+    if (t) mouth.push({ text: t });
+  };
+  const speech = speechFilter();
 
   try {
     for await (const delta of stream) {
       if (signal.aborted) break;
       if (!tFirstToken) tFirstToken = performance.now();
-      reply += delta; pending += delta;
-      const [sentences, rest] = cutSentences(pending);
-      pending = rest;
-      for (const s of sentences) { if (!tFirstSentence) tFirstSentence = performance.now(); say(s); }
+      speech.push(delta).forEach(say);
     }
   } catch (e) { if (!signal.aborted) throw e; }
-  if (pending.trim()) { if (!tFirstSentence) tFirstSentence = performance.now(); say(pending); }
+  speech.flush().forEach(say);
+  const reply = speech.text;
   await mouth.drain();
   done = true;
   console.log(`${PERSONA.name.toLowerCase()}:  ${reply.trim()}`);
@@ -274,17 +291,18 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
   );
 }
 
-export async function preflight() {
-  for (const [name, url] of [["ears", `${EARS}/v1/models`], ["brain", `${BRAIN}/v1/models`], ["mouth", `${MOUTH}/health`]] as const) {
-    try { if (!(await fetch(url)).ok) throw 0; } catch {
-      const hint = name === "ears" ? "run ./serve-ears.sh" : name === "brain" ? "start your local model server (OpenAI-compatible, port 8000)" : "install agent-voice (agent-voice/setup/setup.sh)";
-      console.error(`${name} is not answering at ${url} — ${hint}`); process.exit(1);
-    }
-  }
-}
+const SERVICES = [
+  { name: "ears", url: `${EARS}/v1/models`, hint: "run ./serve-ears.sh" },
+  { name: "brain", url: `${BRAIN}/v1/models`, hint: "start your local model server (OpenAI-compatible, port 8000)" },
+  { name: "mouth", url: `${MOUTH}/health`, hint: "install agent-voice (agent-voice/setup/setup.sh)" },
+];
 
-/** Spoken once at startup, so the speakers are proven before anyone talks. */
-export const catchphrase = () => PERSONA.catchphrase;
+/** All three servers answer, or the first that does not is named with how to start it. */
+export async function preflight() {
+  const up = await Promise.all(SERVICES.map(s => fetch(s.url, { signal: AbortSignal.timeout(5000) }).then(r => r.ok, () => false)));
+  const down = SERVICES.find((_, i) => !up[i]);
+  if (down) { console.error(`${down.name} is not answering at ${down.url} — ${down.hint}`); process.exit(1); }
+}
 
 /** A harness's identity banner, never part of the answer ("Ada here.", "Ada on Codex here."). */
 export function isIdentityLine(text: string): boolean {
@@ -294,7 +312,7 @@ export function isIdentityLine(text: string): boolean {
 
 if (import.meta.main) {
   await preflight();
-  await checkVoice();
+  const voiceNote = await checkVoice();
   if (MAC_BRAIN !== "qwen") {
     const why = brainMissing(MAC_BRAIN);
     if (why) { console.error(`--brain ${MAC_BRAIN}: ${why}`); process.exit(1); }
@@ -310,7 +328,7 @@ if (import.meta.main) {
     Bun.spawnSync(["say", "-o", aiff, question]);
     Bun.spawnSync(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, wav]);
     console.log(`said: ${question}`);
-    console.log(voiceNote());
+    console.log(voiceNote);
     const tEnd = performance.now();
     const heard = await transcribe(wav, earsId);
     await turn(heard, brainId, tEnd, tEnd, performance.now());
@@ -318,8 +336,8 @@ if (import.meta.main) {
     const mic = openMic();
     process.on("exit", () => mic.close());
     // Greet out loud so the speakers are proven before anyone says a word.
-    const hello = await synthesize(catchphrase(), 0);
-    console.log(voiceNote());
+    const hello = await synthesize(PERSONA.catchphrase, 0);
+    console.log(voiceNote);
     await Bun.spawn(["afplay", hello.path]).exited;
 
     let busy: Promise<void> = Promise.resolve();

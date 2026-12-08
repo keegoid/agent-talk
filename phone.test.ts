@@ -55,7 +55,7 @@ test("the CA signs our LAN cert but cannot vouch for a real website; secrets are
 afterAll(() => rmSync(WORK, { recursive: true, force: true }));
 
 test("speech skips code, the identity line and the spoken closer, and streams sentence by sentence", () => {
-  const { speechFilter } = require("./phone.ts");
+  const { speechFilter } = require("./talk.ts");
   const f = speechFilter();
   const said: string[] = [];
   for (const d of ["Assistant on Hermes here. ", "There are seventeen files in that repo. ", "Here's the list:\n```\na.ts\nb.ts", "\n```\n", "Want me to clean it up? ", "\n\n🗣️ Assistant: Seventeen files, mostly noise."])

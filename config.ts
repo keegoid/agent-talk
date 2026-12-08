@@ -19,7 +19,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve, isAbsolute } from "node:path";
 
-const HOME = homedir();
+export const HOME = homedir();
 /** State: the phone CA and certificates, the phone token, and persona.json. Owner-only. */
 export const STATE_DIR = process.env.AGENT_TALK_HOME ?? join(HOME, ".agent-talk");
 
