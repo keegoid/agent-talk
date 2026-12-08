@@ -17,7 +17,7 @@
  * The brain streams; each finished sentence goes to the mouth at once and plays in order,
  * so the agent starts talking before the reply is fully written.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brainMissing, readLines, runAgent } from "./brains.ts";
@@ -33,7 +33,8 @@ process.on("exit", () => rmSync(WORK, { recursive: true, force: true }));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
 export function earsModel(): string {
   const root = join(HOME, ".cache/huggingface/hub/models--LiquidAI--LFM3-Omni-2B-MLX-4bit/snapshots");
-  const snap = readdirSync(root).sort()[0];
+  const snap = existsSync(root) ? readdirSync(root).sort()[0] : undefined;
+  if (!snap) throw new Error(`no ears model in ${root}: run ./serve-ears.sh once to download it`);
   return join(root, snap) + "/";
 }
 
@@ -73,7 +74,7 @@ export const VOICE_NAME = process.env.AGENT_TALK_VOICE ?? PERSONA.voice;
 /** Whether agent-voice knows the persona's voice, as one line for the startup log. */
 export async function checkVoice(): Promise<string> {
   try {
-    const h = await (await fetch(`${MOUTH}/v1/health`)).json() as { voices?: string[] };
+    const h = await (await fetch(`${MOUTH}/v1/health`, { signal: AbortSignal.timeout(5000) })).json() as { voices?: string[] };
     return (h.voices ?? []).includes(VOICE_NAME) ? `voice: ${VOICE_NAME}`
       : `voice: ${VOICE_NAME} is not an agent-voice voice (it has: ${(h.voices ?? []).join(", ")}); set "voice" in persona.json`;
   } catch { return "voice: unknown"; } // preflight already named a dead mouth
