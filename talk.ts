@@ -33,7 +33,7 @@ process.on("exit", () => rmSync(WORK, { recursive: true, force: true }));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
 export function earsModel(): string {
   const root = join(HOME, ".cache/huggingface/hub/models--LiquidAI--LFM3-Omni-2B-MLX-4bit/snapshots");
-  const snap = existsSync(root) ? readdirSync(root).sort()[0] : undefined;
+  const snap = existsSync(root) ? readdirSync(root).filter(n => !n.startsWith(".")).sort()[0] : undefined;
   if (!snap) throw new Error(`no ears model in ${root}: run ./serve-ears.sh once to download it`);
   return join(root, snap) + "/";
 }
