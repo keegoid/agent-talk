@@ -277,7 +277,7 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
 export async function preflight() {
   for (const [name, url] of [["ears", `${EARS}/v1/models`], ["brain", `${BRAIN}/v1/models`], ["mouth", `${MOUTH}/health`]] as const) {
     try { if (!(await fetch(url)).ok) throw 0; } catch {
-      const hint = name === "ears" ? "run ./serve-ears.sh" : name === "brain" ? "start your local model server (OpenAI-compatible, port 8000)" : "install agent-voice (agent-voice-setup)";
+      const hint = name === "ears" ? "run ./serve-ears.sh" : name === "brain" ? "start your local model server (OpenAI-compatible, port 8000)" : "install agent-voice (agent-voice/setup/setup.sh)";
       console.error(`${name} is not answering at ${url} — ${hint}`); process.exit(1);
     }
   }
