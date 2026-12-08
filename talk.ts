@@ -30,7 +30,17 @@ export const WORK = mkdtempSync(join(tmpdir(), "agent-talk-"));
 // Recordings and replies are private: remove them when the process ends, Ctrl-C included.
 process.on("exit", () => rmSync(WORK, { recursive: true, force: true }));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
-const PAUSE_SECONDS = process.env.AGENT_TALK_PAUSE ?? "0.8"; // silence that ends a turn
+const PAUSE_SECONDS = process.env.AGENT_TALK_PAUSE ?? "1.2"; // silence that ends a turn
+/** A turn that sounds cut off keeps listening, up to this many more stretches of speech. */
+const MAX_CONTINUATIONS = 3;
+
+/** Did the speaker stop mid-thought? Trailing "...", a dash or comma, or no closing punctuation. */
+export function soundsUnfinished(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (/(\.\.\.|…|[,;:\-–—])["”')]*$/.test(t)) return true;
+  return !/[.?!]["”')]*$/.test(t);
+}
 
 export function earsModel(): string {
   const root = join(HOME, ".cache/huggingface/hub/models--LiquidAI--LFM3-Omni-2B-MLX-4bit/snapshots");
@@ -84,14 +94,19 @@ export async function checkVoice() {
 }
 
 /** Speak one sentence: returns the wav path and how long synthesis took. */
-export async function synthesize(text: string, n: number): Promise<{ path: string; ms: number }> {
+export async function synthesize(text: string, n: number, retried = false): Promise<{ path: string; ms: number }> {
   const t0 = performance.now();
   const r = await fetch(`${MOUTH}/v1/audio/speech`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "qwen3-tts", input: text, voice: VOICE_NAME, response_format: "wav" }),
   });
-  if (!r.ok) throw new Error(`mouth ${r.status}: ${await r.text()}`);
+  if (!r.ok) {
+    const detail = await r.text();
+    // One rare bad sample (cut short or overlong) is worth one more try; a second failure is reported.
+    if (r.status >= 500 && !retried) return synthesize(text, n, true);
+    throw new Error(`mouth ${r.status}: ${detail}`);
+  }
   const path = join(WORK, `say-${crypto.randomUUID()}-${n}.wav`);
   writeFileSync(path, Buffer.from(await r.arrayBuffer()));
   return { path, ms: performance.now() - t0 };
@@ -199,10 +214,7 @@ async function* agentDeltas(heard: string): AsyncGenerator<string> {
   }
 }
 
-async function turn(wav: string, earsId: string, brainId: string, tEnd: number) {
-  const tStt0 = performance.now();
-  const heard = await transcribe(wav, earsId);
-  const tStt = performance.now();
+async function turn(heard: string, brainId: string, tEnd: number, tStt0: number, tStt: number) {
   console.log(`\nyou:  ${heard}`);
   if (!heard) return;
   history.push({ role: "user", content: heard });
@@ -228,7 +240,9 @@ async function turn(wav: string, earsId: string, brainId: string, tEnd: number) 
   const player = (async () => {
     for (let i = 0; ; i++) {
       while (i >= speaking.length) { if (done) return; await Bun.sleep(10); }
-      const { path, ms } = await speaking[i];
+      let job: { path: string; ms: number };
+      try { job = await speaking[i]; } catch { continue; } // already reported by the mouth queue; keep talking
+      const { path, ms } = job;
       ttsMs += ms; audioS += audioSeconds(path);
       if (!tFirstAudio) tFirstAudio = performance.now();
       await Bun.spawn(["afplay", path]).exited;
@@ -331,7 +345,9 @@ if (import.meta.main) {
     Bun.spawnSync(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, wav]);
     console.log(`said: ${question}`);
     console.log(voiceNote());
-    await turn(wav, earsId, brainId, performance.now());
+    const tEnd = performance.now();
+    const heard = await transcribe(wav, earsId);
+    await turn(heard, brainId, tEnd, tEnd, performance.now());
   } else {
     const threshold = micCheck();
     if (process.argv.includes("--mic-check")) process.exit(0);
@@ -344,8 +360,18 @@ if (import.meta.main) {
       const wav = join(WORK, `you-${n}.wav`);
       process.stdout.write("\n🎙  listening…");
       record(wav, threshold);
+      let tEnd = performance.now(), tStt0 = tEnd;
+      let heard = await transcribe(wav, earsId);
+      // Thinking pauses end a recording; if what was said so far sounds cut off, keep listening.
+      for (let more = 0; more < MAX_CONTINUATIONS && soundsUnfinished(heard); more++) {
+        process.stdout.write(`\n…  ${heard}  (go on)`);
+        const next = join(WORK, `you-${n}-${more + 1}.wav`);
+        record(next, threshold);
+        tEnd = tStt0 = performance.now();
+        heard = `${heard.replace(/(\.\.\.|…)\s*$/, "")} ${await transcribe(next, earsId)}`.trim();
+      }
       process.stdout.write(" got it, thinking…");
-      await turn(wav, earsId, brainId, performance.now());
+      await turn(heard, brainId, tEnd, tStt0, performance.now());
     }
   }
 }
