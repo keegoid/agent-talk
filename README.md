@@ -63,9 +63,11 @@ Who is talking lives in `~/.agent-talk/persona.json` (see `config.ts`), so the c
 ## Safety
 
 - Work-mode cloud brains run on your subscriptions: API keys are removed from their environment.
-- Claude Code runs with your own Claude Code permissions; nothing is bypassed, and anything it would ask about is refused (there is nobody at the Mac to answer).
-- Codex runs in its `workspace-write` sandbox: it may write only inside `codeDirs`, and its sandbox keeps command network access off by default.
+- Claude Code runs with your own Claude Code allow rules but its permission mode pinned to `default`: a bypass mode in your settings does not apply, and anything it would ask about is refused (nobody is at the Mac to answer).
+- Codex runs with `workspace-write`, approvals `never` and command network off, pinned on every turn including resumed ones, so your `config.toml` cannot widen them; it may write only inside `codeDirs`.
 - Hermes approvals come to the phone as Allow once / Deny, never a standing grant. The stop button, or hanging up, stops any brain's run.
+- Claude Code and Codex get the prompt on stdin (spoken words can never become command-line flags) and an allowlisted environment (no tokens or API keys). They are refused unless `codeDirs` names real folders that are not your home folder itself, an ancestor of it, or one holding `~/.agent-talk`.
+- Phone setup: the one-time certificate download on `:8080` is plain HTTP, so always compare the SHA-256 fingerprint the Mac prints with the one the phone shows before trusting it, and stop `--setup` once the phone is done.
 - Recordings and synthesized replies live in a temp folder that is deleted after each turn and on exit.
 
 ## License

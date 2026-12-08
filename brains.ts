@@ -10,7 +10,7 @@
  */
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { PERSONA } from "./config.ts";
+import { PERSONA, codeDirsProblem } from "./config.ts";
 
 export type BrainId = "hermes" | "claude" | "codex";
 export const BRAINS: Record<BrainId, { label: string; offline: boolean }> = {
@@ -30,7 +30,7 @@ const CLAUDE_MODEL = process.env.AGENT_TALK_CLAUDE_MODEL ?? "opus";
 const CODEX_MODEL = process.env.AGENT_TALK_CODEX_MODEL ?? "gpt-6.1-sol";
 const CODEX_EFFORT = process.env.AGENT_TALK_CODEX_EFFORT ?? "medium";          // voice wants an answer in seconds, not minutes
 /** Agents start in the first code folder; Codex may write only inside the code folders. */
-const AGENT_CWD = PERSONA.codeDirs[0] ?? HOME;
+const AGENT_CWD = PERSONA.codeDirs[0] ?? HOME;   // unused unless codeDirsProblem() is null
 const CODEX_WRITE_DIRS = PERSONA.codeDirs.slice(1);
 const TURN_LIMIT_MS = Number(process.env.AGENT_TALK_TURN_LIMIT_MS ?? 10 * 60_000);
 
@@ -43,31 +43,43 @@ function remember(key: string, id: string) {
 }
 export const forgetThread = (brain: BrainId, session: string) => threads.delete(`${brain}:${session}`);
 
-/** Subscription billing only: an API key in the environment would switch these CLIs to pay-per-token. */
+/**
+ * Only what the CLIs need to run and find their own login. Everything else (tokens, cloud keys, API keys that
+ * would switch billing to pay-per-token) stays out of reach of a prompt-injected tool call.
+ */
+const ENV_ALLOW = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR", "TERM", "CLAUDE_CONFIG_DIR", "CODEX_HOME"];
 export function agentEnv(): Record<string, string> {
-  const env = { ...process.env } as Record<string, string>;
-  for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]) delete env[k];
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && (ENV_ALLOW.includes(k) || k.startsWith("LC_"))) env[k] = v;
   return env;
 }
 
-/** The argv for one Claude Code turn. No permission bypass: a tool Claude Code would ask about is refused. */
-export function claudeArgs(prompt: string, instructions: string, resume?: string): string[] {
+/**
+ * The argv for one Claude Code turn. The prompt goes on stdin, never argv, so words can never become flags.
+ * Permission mode is pinned to default whatever the user's settings say: a tool Claude Code would ask about
+ * is refused (nobody is at the Mac to answer), and a settings-level bypass mode does not apply.
+ */
+export function claudeArgs(instructions: string, resume?: string): string[] {
   return [
-    "claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-    "--model", CLAUDE_MODEL, "--append-system-prompt", instructions,
+    "claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    "--permission-mode", "default", "--model", CLAUDE_MODEL, "--append-system-prompt", instructions,
     ...(resume ? ["--resume", resume] : []),
   ];
 }
 
-/** The argv for one Codex turn: sandboxed writes to the code folders only, no network for commands, never asks. */
-export function codexArgs(prompt: string, resume?: string): string[] {
-  const common = ["--json", "--skip-git-repo-check", "-m", CODEX_MODEL, "-c", `model_reasoning_effort="${CODEX_EFFORT}"`];
-  if (resume) {
-    // `exec resume` keeps the original sandbox and folders; only the prompt is new.
-    return ["codex", "exec", "resume", ...common, resume, prompt];
-  }
+/**
+ * The argv for one Codex turn. The prompt goes on stdin ("-"), never argv. Sandbox and approvals are set on
+ * every call, resume included, so the user's config.toml can never widen them: writes only inside the code
+ * folders, no network for commands, never waits for an approval nobody can give.
+ */
+export function codexArgs(resume?: string): string[] {
+  const roots = JSON.stringify(PERSONA.codeDirs);
+  const common = ["--json", "--skip-git-repo-check", "-m", CODEX_MODEL, "-c", `model_reasoning_effort="${CODEX_EFFORT}"`,
+    "-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="never"',
+    "-c", "sandbox_workspace_write.network_access=false", "-c", `sandbox_workspace_write.writable_roots=${roots}`];
+  if (resume) return ["codex", "exec", "resume", ...common, resume, "-"];
   return ["codex", "exec", ...common, "-s", "workspace-write", "-C", AGENT_CWD,
-    ...CODEX_WRITE_DIRS.flatMap(d => ["--add-dir", d]), prompt];
+    ...CODEX_WRITE_DIRS.flatMap(d => ["--add-dir", d]), "-"];
 }
 
 /** Claude Code stream-json lines → brain events. Exported for tests. */
@@ -114,20 +126,28 @@ function preview(input: unknown): string {
 export async function* runAgent(brain: "claude" | "codex", prompt: string, session: string, instructions: string,
   signal: AbortSignal): AsyncGenerator<BrainEvent> {
   const key = `${brain}:${session}`, resume = threads.get(key);
-  const argv = brain === "claude"
-    ? claudeArgs(prompt, instructions, resume)
-    // Codex exec has no system-prompt flag; the spoken-turn rules ride in front of every prompt.
-    : codexArgs(`${instructions}\n\n${PERSONA.user} said: ${prompt}`, resume);
-  const p = Bun.spawn(argv, { cwd: AGENT_CWD, env: agentEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const kill = () => { try { p.kill(); } catch { /* gone */ } };
+  const argv = brain === "claude" ? claudeArgs(instructions, resume) : codexArgs(resume);
+  // Codex exec has no system-prompt flag; the spoken-turn rules ride in front of every prompt.
+  const input = brain === "claude" ? prompt : `${instructions}\n\n${PERSONA.user} said: ${prompt}`;
+  const p = Bun.spawn(argv, { cwd: AGENT_CWD, env: agentEnv(), stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" });
+  // stderr is drained as it comes (a full pipe would stall the agent); only the tail is kept for the log.
+  let errTail = "";
+  const errDone = (async () => { for await (const c of p.stderr.pipeThrough(new TextDecoderStream())) errTail = (errTail + c).slice(-2000); })().catch(() => {});
+  const reader = p.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  // Stop: SIGTERM, then SIGKILL if it lingers; the reader is cancelled so a tool still holding stdout cannot stall the turn.
+  let hard: ReturnType<typeof setTimeout> | undefined;
+  const kill = () => {
+    try { p.kill("SIGTERM"); } catch { /* gone */ }
+    hard ??= setTimeout(() => { try { p.kill("SIGKILL"); } catch { /* gone */ } }, 3000);
+    reader.cancel().catch(() => {});
+  };
   signal.addEventListener("abort", kill, { once: true });
   const limit = setTimeout(kill, TURN_LIMIT_MS);
   const parse = brain === "claude" ? claudeEvents : codexEvents;
   let finished = false;
   try {
-    const reader = p.stdout.pipeThrough(new TextDecoderStream()).getReader();
     let buf = "";
-    for (let c = await reader.read(); !c.done; c = await reader.read()) {
+    for (let c = await reader.read().catch(() => ({ done: true, value: "" })); !c.done; c = await reader.read().catch(() => ({ done: true, value: "" }))) {
       buf += c.value;
       const lines = buf.split("\n"); buf = lines.pop() ?? "";
       for (const line of lines) for (const ev of parse(line, id => remember(key, id))) {
@@ -135,21 +155,23 @@ export async function* runAgent(brain: "claude" | "codex", prompt: string, sessi
         yield ev;
       }
     }
-    const code = await p.exited;
+    const code = await Promise.race([p.exited, Bun.sleep(5000).then(() => "still running")]);
+    await Promise.race([errDone, Bun.sleep(200)]);
     if (!finished) {
-      const err = (await new Response(p.stderr).text()).trim().slice(-400);
-      if (!signal.aborted) console.error(`${brain} exited ${code}: ${err}`);
+      if (!signal.aborted) console.error(`${brain} exited ${code}: ${errTail.trim().slice(-400)}`);
       yield { type: "done", text: signal.aborted ? "Stopped." : "", failed: !signal.aborted };
     }
   } finally {
     clearTimeout(limit);
     signal.removeEventListener("abort", kill);
-    kill();
+    if (p.exitCode === null) kill();
+    else if (hard) clearTimeout(hard);
   }
 }
 
 /** Is this brain installed here? A missing CLI is named, never a silent failure. */
 export function brainMissing(brain: BrainId): string | null {
   if (brain === "hermes") return null;
-  return Bun.which(brain) ? null : `${brain} is not installed (not on PATH)`;
+  if (!Bun.which(brain)) return `${brain} is not installed (not on PATH)`;
+  return codeDirsProblem();
 }

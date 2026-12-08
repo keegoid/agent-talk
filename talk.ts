@@ -19,7 +19,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { runAgent } from "./brains.ts";
+import { brainMissing, runAgent } from "./brains.ts";
 import { PERSONA, personalityText } from "./config.ts";
 
 export const EARS = process.env.AGENT_TALK_EARS ?? "http://127.0.0.1:8890";
@@ -315,7 +315,11 @@ function record(path: string, threshold: number): void {
 if (import.meta.main) {
   await preflight();
   await checkVoice();
-  if (MAC_BRAIN !== "qwen") console.log(`brain: ${MAC_BRAIN} (cloud; ears and mouth stay on this Mac)`);
+  if (MAC_BRAIN !== "qwen") {
+    const why = brainMissing(MAC_BRAIN);
+    if (why) { console.error(`--brain ${MAC_BRAIN}: ${why}`); process.exit(1); }
+    console.log(`brain: ${MAC_BRAIN} (cloud; ears and mouth stay on this Mac)`);
+  }
   const earsId = earsModel();
   const brainId = await brainModel();
   if (process.argv.includes("--selftest")) {

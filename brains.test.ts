@@ -1,39 +1,56 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { agentEnv, claudeArgs, claudeEvents, codexArgs, codexEvents, isBrain } from "./brains.ts";
+import { codeDirsProblem } from "./config.ts";
 
 describe("brain argv", () => {
-  test("Claude Code never bypasses permissions and streams partial text", () => {
-    const a = claudeArgs("what's my pwd", "speak plainly", "sess-1");
+  test("Claude Code: prompt never in argv, permission mode pinned to default, no bypass", () => {
+    const a = claudeArgs("speak plainly", "sess-1");
     expect(a).toContain("--include-partial-messages");
-    expect(a.join(" ")).not.toMatch(/dangerously|bypassPermissions|--permission-mode/);
+    expect(a.slice(a.indexOf("--permission-mode"), a.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "default"]);
+    expect(a.join(" ")).not.toMatch(/dangerously|bypassPermissions/);
     expect(a.slice(a.indexOf("--resume"), a.indexOf("--resume") + 2)).toEqual(["--resume", "sess-1"]);
-    expect(a[a.indexOf("-p") + 1]).toBe("what's my pwd");          // one argv item, never a shell string
+    expect(a[a.indexOf("-p") + 1]).toBe("--output-format");           // -p takes no prompt here: stdin carries it
   });
 
-  test("Codex is sandboxed to workspace writes and never bypasses the sandbox", () => {
-    const a = codexArgs("fix it");
-    expect(a.slice(a.indexOf("-s"), a.indexOf("-s") + 2)).toEqual(["-s", "workspace-write"]);
-    expect(a.join(" ")).not.toMatch(/dangerously|full-auto|danger-full-access/);
-    expect(a.at(-1)).toBe("fix it");
-    const r = codexArgs("and then?", "thread-9");
-    expect(r.slice(0, 3)).toEqual(["codex", "exec", "resume"]);
-    expect(r.slice(-2)).toEqual(["thread-9", "and then?"]);
+  test("Codex: prompt on stdin, sandbox and approvals pinned on first turn and on resume", () => {
+    for (const a of [codexArgs(), codexArgs("thread-9")]) {
+      expect(a.at(-1)).toBe("-");
+      expect(a).toContain('sandbox_mode="workspace-write"');
+      expect(a).toContain('approval_policy="never"');
+      expect(a).toContain("sandbox_workspace_write.network_access=false");
+      expect(a.join(" ")).not.toMatch(/dangerously|full-auto|danger-full-access/);
+    }
+    expect(codexArgs("thread-9").slice(0, 3)).toEqual(["codex", "exec", "resume"]);
+    expect(codexArgs("thread-9").at(-2)).toBe("thread-9");
   });
 
-  test("agents run on subscriptions: API keys and the nested-session marker are stripped", () => {
-    process.env.ANTHROPIC_API_KEY = "x"; process.env.OPENAI_API_KEY = "y"; process.env.CLAUDECODE = "1";
+  test("agents see an allowlisted environment: no tokens, keys, or nested-session marker", () => {
+    Object.assign(process.env, { ANTHROPIC_API_KEY: "x", OPENAI_API_KEY: "y", GITHUB_TOKEN: "z", AWS_SECRET_ACCESS_KEY: "w", CLAUDECODE: "1" });
     const env = agentEnv();
-    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(env.OPENAI_API_KEY).toBeUndefined();
-    expect(env.CLAUDECODE).toBeUndefined();
-    delete process.env.ANTHROPIC_API_KEY; delete process.env.OPENAI_API_KEY; delete process.env.CLAUDECODE;
+    for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDECODE"]) expect(env[k]).toBeUndefined();
+    expect(env.PATH).toBe(process.env.PATH!);
+    for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDECODE"]) delete process.env[k];
   });
 
   test("only known brains are accepted from the phone", () => {
     expect(isBrain("codex")).toBe(true);
-    expect(isBrain("rm -rf")).toBe(false);
-    expect(isBrain("__proto__")).toBe(false);
-    expect(isBrain(undefined)).toBe(false);
+    for (const bad of ["rm -rf", "__proto__", "constructor", undefined]) expect(isBrain(bad)).toBe(false);
+  });
+});
+
+describe("code folders an agent may write", () => {
+  const state = mkdtempSync(join(tmpdir(), "agent-talk-state-"));
+  const code = mkdtempSync(join(tmpdir(), "agent-talk-code-"));
+  test("home, its ancestors, and folders holding the private state are refused", () => {
+    expect(codeDirsProblem([], state)).toMatch(/set codeDirs/);
+    expect(codeDirsProblem([homedir()], state)).toMatch(/whole home/);
+    expect(codeDirsProblem(["/"], state)).toMatch(/whole home/);
+    expect(codeDirsProblem([tmpdir()], state)).toMatch(/private state/);
+    expect(codeDirsProblem([join(code, "missing")], state)).toMatch(/does not exist/);
+    expect(codeDirsProblem([code], state)).toBeNull();
   });
 });
 
@@ -47,12 +64,12 @@ describe("stream parsing", () => {
       `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"pwd"}}]}}`,
       `not json`,
       `{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}}`,
-      `{"type":"result","subtype":"success","is_error":false,"result":"You are in /Users/k.","session_id":"s-42"}`,
+      `{"type":"result","subtype":"success","is_error":false,"result":"You are in /Users/sam.","session_id":"s-42"}`,
     ];
     expect(lines.flatMap(l => claudeEvents(l, on))).toEqual([
       { type: "delta", text: "Checking. " },
       { type: "tool", tool: "Bash", preview: "pwd" },
-      { type: "done", text: "You are in /Users/k.", failed: false },
+      { type: "done", text: "You are in /Users/sam.", failed: false },
     ]);
     expect(ids).toEqual(["s-42", "s-42"]);
   });
