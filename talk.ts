@@ -4,7 +4,7 @@
  *
  *   ears   LFM3-Omni-2B on mlx-vlm        http://127.0.0.1:8890  (./serve-ears.sh)
  *   brain  any local OpenAI-compatible server   http://127.0.0.1:8000  (e.g. vllm-mlx or mlx_lm.server with Qwen)
- *   mouth  agent-voice Qwen3-TTS               http://127.0.0.1:8880  (persona voice, cloned from one fixed reference)
+ *   mouth  agent-voice Qwen3-TTS               http://127.0.0.1:8880  (persona voice: designed, or cloned with --clone)
  *
  * Who is talking is persona.json (see config.ts).
  *
@@ -78,18 +78,17 @@ export async function transcribe(wav: string, model: string): Promise<string> {
 }
 
 /**
- * The persona's voice: agent-voice clones one fixed reference recording for it
- * (~/.agent-voice/voices/<voice>.wav, made by agent-voice-setup), so every call is the same person.
+ * The persona's voice. agent-voice designs it per call (full range), or clones one fixed recording of it
+ * (~/.agent-voice/voices/<voice>.wav, from agent-voice-setup --clone) when steadiness matters more.
  */
 export const VOICE_NAME = process.env.AGENT_TALK_VOICE ?? PERSONA.voice;
-/** Whether agent-voice clones the voice (steady) or re-designs it per call; read once at startup. */
+/** Whether agent-voice clones the voice or designs it per call; read once at startup. */
 export let voiceNote = () => "voice: unknown";
 export async function checkVoice() {
   try {
     const h = await (await fetch(`${MOUTH}/v1/health`)).json() as { cloned_voices?: string[] };
     const steady = (h.cloned_voices ?? []).includes(VOICE_NAME);
-    voiceNote = () => steady ? `voice: ${VOICE_NAME} (cloned, steady)`
-      : `voice: ${VOICE_NAME} re-designed per call — run agent-voice-setup for the steady cloned voice`;
+    voiceNote = () => `voice: ${VOICE_NAME} (${steady ? "cloned: steady, flatter" : "designed: full range"})`;
   } catch { /* preflight already named a dead mouth */ }
 }
 

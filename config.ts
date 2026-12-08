@@ -6,7 +6,7 @@
  * {
  *   "name": "Ada",                         the agent's spoken name                       (default "Assistant")
  *   "user": "Sam",                         who it is talking with                         (default "the user")
- *   "voice": "fig_warm_deadpan",           agent-voice voice; clone it for a steady voice  (default "fig_warm_deadpan")
+ *   "voice": "fig_warm_deadpan",           agent-voice voice                              (default "fig_warm_deadpan")
  *   "personality": "You are ...",          system prompt text, or { "hermes": "<key>" } to read
  *                                          agent.personalities.<key> from ~/.hermes/config.yaml
  *   "catchphrase": "Ada here.",            spoken once at startup                         (default "<name> here.")
