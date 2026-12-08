@@ -22,43 +22,94 @@ you ── mic ──▶ ears (LFM3-Omni-2B, local) ──▶ brain ──▶ mo
 | Mouth installer | [keegoid-nr/agent-voice-setup](https://github.com/keegoid-nr/agent-voice-setup) | One-command, checksum-pinned install of agent-voice, plus Claude Code voice cues |
 | Conversation | this repo | Ears, brain routing, the talk loop, and the phone page |
 
-## Requirements
+## Quickstart
 
-- macOS on Apple Silicon, [Bun](https://bun.sh), [uv](https://docs.astral.sh/uv/), `sox` (`brew install sox`) and `ffmpeg`.
-- agent-voice running on `127.0.0.1:8880` (run agent-voice-setup).
-- A local OpenAI-compatible chat server on `127.0.0.1:8000` for Talk mode, for example `vllm-mlx` or `mlx_lm.server` with a Qwen model.
-- The ears model, downloaded once: `huggingface-cli download LiquidAI/LFM3-Omni-2B-MLX-4bit`.
-- Optional Work-mode brains: Hermes Agent with its API server on (`API_SERVER_KEY` in `~/.hermes/.env`), the `claude` CLI, the `codex` CLI.
+About an hour the first time, mostly downloads (~25 GB). Needs macOS on Apple Silicon and enough memory for three models at once: measured, the brain below takes 21 GB, the mouth 8 GB and the ears 2 GB, so plan on **48 GB or more**. You also need [Bun](https://bun.sh), [uv](https://docs.astral.sh/uv/), `sox` and `ffmpeg` (`brew install sox ffmpeg`).
 
-## Run
+1. **Mouth.** Install agent-voice with [agent-voice-setup](https://github.com/keegoid-nr/agent-voice-setup):
 
-```bash
-bun install
-./serve-ears.sh &            # first run creates .venv with mlx-vlm; offline after that
-bun talk.ts --mic-check      # measures room noise and picks the start threshold
-bun talk.ts                  # talk; Ctrl-C to stop
-bun talk.ts --selftest       # one synthesized turn, no mic, prints timings
-bun talk.ts --brain codex    # think with Codex (or claude) instead of the local model
-bun phone.ts --setup         # phone: prints a QR link, serves the one-time CA download on :8080
-```
+   ```bash
+   git clone https://github.com/keegoid-nr/agent-voice-setup && cd agent-voice-setup && ./setup.sh
+   ```
+
+   Pick a voice when asked (Enter takes `fig_warm_deadpan`). Setup records one reference line in that voice and clones it, so every sentence is the same person. To use a recording of your own instead: `./setup.sh --voice my_voice --voice-reference me.wav --voice-reference-text "what I said in it"`.
+
+2. **Ears.** In this repo:
+
+   ```bash
+   git clone https://github.com/keegoid/agent-talk && cd agent-talk && bun install
+   uvx --from huggingface_hub hf download LiquidAI/LFM3-Omni-2B-MLX-4bit
+   ./serve-ears.sh &            # first run creates .venv with mlx-vlm; offline after that
+   ```
+
+3. **Brain.** Any OpenAI-compatible server on `127.0.0.1:8000`; agent-talk uses the first model it lists. What we run, with thinking off so replies start fast:
+
+   ```bash
+   uv tool install vllm-mlx
+   vllm-mlx serve mlx-community/Qwen3.6-35B-A3B-4bit --port 8000 \
+     --enable-auto-tool-choice --tool-call-parser qwen --reasoning-parser qwen3 \
+     --default-chat-template-kwargs '{"enable_thinking":false}' --stream-interval 1
+   ```
+
+   With less memory, serve a smaller Qwen. Keep it running with a LaunchAgent once you are happy with it.
+
+4. **Persona.** Write `~/.agent-talk/persona.json` (next section). Without one you get a generic "Assistant".
+
+5. **Check, then talk.**
+
+   ```bash
+   bun talk.ts --selftest       # one synthesized turn, no mic: proves ears, brain and mouth, prints timings
+   bun talk.ts --mic-check      # measures room noise and picks the start threshold
+   bun talk.ts                  # talk; pause to hand over; Ctrl-C to stop
+   ```
+
+Optional after that: [Work mode](#work-mode-a-brain-with-tools) and [the phone](#phone).
 
 ## Your persona
 
-Who is talking lives in `~/.agent-talk/persona.json` (see `config.ts`), so the code carries nothing personal:
+Who is talking lives in `~/.agent-talk/persona.json` (fields in `config.ts`), so the code carries nothing personal. agent-talk already tells the brain the conversation is spoken (one to three short sentences, no markdown), so the personality only needs to say **who** it is: temperament, how it talks, what it cares about, what it will not do. A few concrete sentences beat a list of adjectives:
 
 ```json
 {
   "name": "Ada",
   "user": "Sam",
   "voice": "fig_warm_deadpan",
-  "personality": "You are Ada: dry, warm, quick.",
+  "personality": "You are Ada, Sam's assistant. Dry, warm, quick. You lead with the answer, then stop. You notice incentives and weak points and say so plainly. Humor is a quiet edge, used once. You never gush, never pad, never pretend to know what you have not checked.",
   "catchphrase": "Ada here.",
   "codeDirs": ["~/code"],
-  "workNotes": "Speech-to-text writes my project 'Quill' as 'quil'."
+  "workNotes": "Speech-to-text writes my project 'Quill' as 'quil', and 'agent talk' means this repo."
 }
 ```
 
-`personality` may instead be `{ "hermes": "<key>" }` to read `agent.personalities.<key>` from `~/.hermes/config.yaml`. To give the voice a fixed, steady sound, install it as a cloned voice with agent-voice-setup (`--voice-reference`), or let setup record one from the designed voice.
+- `voice` names an agent-voice voice. At startup agent-talk says whether it is cloned (steady) or re-designed on every call; `http://127.0.0.1:8880/v1/health` lists the cloned ones.
+- `personality` may instead be `{ "hermes": "<key>" }` to read `agent.personalities.<key>` from `~/.hermes/config.yaml`, so Hermes and Talk mode share one personality.
+- `codeDirs` is where Work-mode agents start and the only place Codex may write. Leave it out if you only use Talk mode.
+- `workNotes` is extra context for Work mode, for example names speech-to-text tends to mangle.
+- To keep a persona in a repo of its own, point at it: `AGENT_TALK_PERSONA=/path/persona.json`, and `AGENT_TALK_HOME=/path/state` for a separate state folder.
+
+## Work mode: a brain with tools
+
+Talk mode is the local model and nothing else. Work mode hands your words to a real agent. Pick one with `--brain` at the Mac, or the 🧠 button on the phone:
+
+| Brain | Runs | Setup |
+|---|---|---|
+| Hermes · local Qwen | Offline | [Hermes Agent](https://github.com/NousResearch/hermes-agent) with `model.provider: custom`, `model.base_url: http://127.0.0.1:8000/v1` and `model.default` set to the served model in `~/.hermes/config.yaml`. In `~/.hermes/.env` set `API_SERVER_ENABLED=true` and `API_SERVER_KEY=` a long random string, then keep `hermes gateway run` going (it serves `:8642`). Phone only; its tool approvals arrive as Allow once / Deny. |
+| Claude Code · Opus | Cloud, your Claude subscription | The `claude` CLI, signed in, and `codeDirs` set. `bun talk.ts --brain claude` |
+| Codex · GPT Sol | Cloud, your ChatGPT subscription | The `codex` CLI, signed in, and `codeDirs` set. `bun talk.ts --brain codex` |
+
+Ears and mouth stay on your Mac whichever brain thinks; only the transcribed words go to a cloud brain, and only if you pick one.
+
+## Phone
+
+`bun phone.ts` serves a hold-to-talk page on `https://<mac-ip>:8443`, same Wi-Fi only. The first time:
+
+1. `bun phone.ts --setup`. It prints a talk link (scan the QR), a setup address on `:8080`, and the certificate's SHA-256 fingerprint.
+2. On the phone, open the setup address and follow it: download the certificate and install it as a CA certificate. **Android** (tested): Settings → Security → Encryption & credentials → Install a certificate → CA certificate. **iPhone** (not yet tested): install the downloaded profile in Settings → General → VPN & Device Management, then turn it on under General → About → Certificate Trust Settings.
+3. Compare the fingerprint the phone shows with the one the Mac printed. If they differ, delete the certificate and stop.
+4. Open the talk link, the whole thing including the part after `#` (that is your token), and add it to your home screen.
+5. Stop `--setup` with Ctrl-C and run plain `bun phone.ts` from then on.
+
+The certificate authority is created on your Mac, stays in `~/.agent-talk`, and is name-constrained to private addresses, so it cannot vouch for any real website.
 
 ## Safety
 
