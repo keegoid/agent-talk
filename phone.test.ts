@@ -58,7 +58,7 @@ test("speech skips code, the identity line and the spoken closer, and streams se
   const { speechFilter } = require("./talk.ts");
   const f = speechFilter();
   const said: string[] = [];
-  for (const d of ["Assistant on Hermes here. ", "There are seventeen files in that repo. ", "Here's the list:\n```\na.ts\nb.ts", "\n```\n", "Want me to clean it up? ", "\n\n🗣️ Assistant: Seventeen files, mostly noise."])
+  for (const d of ["**Assistant on Hermes here.** ", "There are seventeen files in that repo. ", "Here's the list:\n```\na.ts\nb.ts", "\n```\n", "Want me to clean it up? ", "\n\n🗣️ Assistant: Seventeen files, mostly noise."])
     said.push(...f.push(d));
   said.push(...f.flush());
   expect(said).toEqual(["There are seventeen files in that repo.", "Here's the list: It is on your screen.", "Want me to clean it up?"]);

@@ -199,7 +199,7 @@ export function forSpeech(text: string): string {
 export function speechFilter() {
   let full = "", consumed = 0;
   const clean = () => full.replace(/```[\s\S]*?(```|$)/g, " It is on your screen. ").split("🗣️")[0];
-  const pick = (s: string[]) => s.map(x => x.replace(/\s+/g, " ").trim()).filter(x => x && !isIdentityLine(x));
+  const pick = (s: string[]) => s.map(x => x.replace(/\s+/g, " ").trim()).filter(x => x && !isIdentityLine(forSpeech(x)));
   return {
     push(delta: string): string[] {
       full += delta;
