@@ -108,7 +108,7 @@ function audioSeconds(path: string): number {
 export function cutSentences(buffer: string): [string[], string] {
   const out: string[] = [];
   let rest = buffer;
-  const re = /^([\s\S]*?[.!?…]["')\]]?)(\s+)/;
+  const re = /^([\s\S]*?[.!?…]["')\]*_]*)(\s+)/;
   for (let m = rest.match(re); m; m = rest.match(re)) {
     if (m[1].trim().length >= 12 || out.length > 0) out.push(m[1].trim());
     else { // too short to say alone ("Yes."): keep it with the next sentence
