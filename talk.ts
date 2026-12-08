@@ -68,17 +68,17 @@ export async function transcribe(wav: string, model: string): Promise<string> {
 }
 
 /**
- * The persona's voice. agent-voice designs it per call (full range), or clones one fixed recording of it
- * (~/.agent-voice/voices/<voice>.wav, from agent-voice-setup --clone) when steadiness matters more.
+ * The persona's voice: an agent-voice VoiceDesign voice, designed from its description on every call.
  */
 export const VOICE_NAME = process.env.AGENT_TALK_VOICE ?? PERSONA.voice;
-/** Whether agent-voice clones the voice or designs it per call; read once at startup. */
+/** Whether agent-voice knows the persona's voice; read once at startup. */
 export let voiceNote = () => "voice: unknown";
 export async function checkVoice() {
   try {
-    const h = await (await fetch(`${MOUTH}/v1/health`)).json() as { cloned_voices?: string[] };
-    const steady = (h.cloned_voices ?? []).includes(VOICE_NAME);
-    voiceNote = () => `voice: ${VOICE_NAME} (${steady ? "cloned: steady, flatter" : "designed: full range"})`;
+    const h = await (await fetch(`${MOUTH}/v1/health`)).json() as { voices?: string[] };
+    const known = (h.voices ?? []).includes(VOICE_NAME);
+    voiceNote = () => known ? `voice: ${VOICE_NAME}`
+      : `voice: ${VOICE_NAME} is not an agent-voice voice (it has: ${(h.voices ?? []).join(", ")}); set "voice" in persona.json`;
   } catch { /* preflight already named a dead mouth */ }
 }
 

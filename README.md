@@ -10,7 +10,7 @@ you ── mic ──▶ ears (LFM3-Omni-2B, local) ──▶ brain ──▶ mo
 ```
 
 - **Fast.** The reply streams, it is cut into sentences, and the first sentence is spoken while the rest is still being written. Measured on an M-series Mac: first audio about 1.6 s after you stop talking with the local brain.
-- **A voice with character.** The mouth is [agent-voice](https://github.com/keegoid/agent-voice) as installed by agent-voice-setup. By default it designs the voice from its description on every call (Qwen3-TTS VoiceDesign), which keeps its range and quirks; `--clone` freezes it into one recording for a steadier, flatter speaker.
+- **A voice with character.** The mouth is [agent-voice](https://github.com/keegoid/agent-voice) as installed by agent-voice-setup. It designs the voice from its description on every call (Qwen3-TTS VoiceDesign), which keeps its range, emotion and quirks.
 - **Pick the brain.** Talk mode is the direct local model. Work mode hands your words to a real agent with tools: Hermes on the local model, Claude Code, or Codex. Ears and mouth stay on your Mac whichever brain thinks; only the transcribed words go to a cloud brain, and only if you pick one.
 - **Phone.** `bun phone.ts` serves a hold-to-talk page over HTTPS on your LAN, signed by a private CA that is name-constrained to private addresses, with a per-install token that never leaves the URL fragment.
 
@@ -18,7 +18,7 @@ you ── mic ──▶ ears (LFM3-Omni-2B, local) ──▶ brain ──▶ mo
 
 | Piece | Repo | Role |
 |---|---|---|
-| Mouth | [keegoid/agent-voice](https://github.com/keegoid/agent-voice) | Local TTS server (Qwen3-TTS, MLX): designed and cloned voices on `:8880` |
+| Mouth | [keegoid/agent-voice](https://github.com/keegoid/agent-voice) | Local TTS server (Qwen3-TTS VoiceDesign, MLX) on `:8880` |
 | Mouth installer | [keegoid/agent-voice-setup](https://github.com/keegoid/agent-voice-setup) | One-command, checksum-pinned install of agent-voice, plus Claude Code voice cues |
 | Conversation | this repo | Ears, brain routing, the talk loop, and the phone page |
 
@@ -32,7 +32,7 @@ About an hour the first time, mostly downloads (~25 GB). Needs macOS on Apple Si
    git clone https://github.com/keegoid/agent-voice-setup && cd agent-voice-setup && ./setup.sh
    ```
 
-   Pick a voice when asked (Enter takes `fig_warm_deadpan`). The voice is designed on every call, which keeps its range and quirks. For a steadier, flatter speaker add `--clone`, or clone a recording of your own: `./setup.sh --voice my_voice --voice-reference me.wav --voice-reference-text me.txt` (`me.txt` holds exactly what is said in `me.wav`).
+   Pick a voice when asked (Enter takes `fig_warm_deadpan`). The voice is designed on every call, which keeps its range and quirks.
 
 2. **Ears.** In this repo:
 
@@ -82,7 +82,7 @@ Who is talking lives in `~/.agent-talk/persona.json` (fields in `config.ts`), so
 }
 ```
 
-- `voice` names an agent-voice voice. At startup agent-talk says whether it is designed (full range) or cloned (steady, flatter); `http://127.0.0.1:8880/v1/health` lists the cloned ones.
+- `voice` names an agent-voice voice. At startup agent-talk checks it against the voices `http://127.0.0.1:8880/v1/health` lists.
 - `personality` may instead be `{ "hermes": "<key>" }` to read `agent.personalities.<key>` from `~/.hermes/config.yaml`, so Hermes and Talk mode share one personality.
 - `codeDirs` is where Work-mode agents start and the only place Codex may write. Leave it out if you only use Talk mode.
 - `workNotes` is extra context for Work mode, for example names speech-to-text tends to mangle.
