@@ -51,6 +51,9 @@ const ENV_ALLOW = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR",
 export function agentEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && (ENV_ALLOW.includes(k) || k.startsWith("LC_"))) env[k] = v;
+  // agent-talk is the only voice in the room: this tells a harness whose hooks speak (LifeOS reads it) that this
+  // session is not a desktop terminal, so its own spoken cues stay silent instead of talking over the reply.
+  env.LIFEOS_NOTIFICATION_CHANNEL = "agent-talk";
   return env;
 }
 

@@ -32,6 +32,7 @@ describe("brain argv", () => {
     const env = agentEnv();
     for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDECODE"]) expect(env[k]).toBeUndefined();
     expect(env.PATH).toBe(process.env.PATH!);
+    expect(env.LIFEOS_NOTIFICATION_CHANNEL).toBe("agent-talk"); // harness voice hooks stay silent
     for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDECODE"]) delete process.env[k];
   });
 
