@@ -1,0 +1,6 @@
+node_modules/
+.venv/
+*.wav
+persona.json
+ISA.md
+ISA.html

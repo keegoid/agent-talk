@@ -1,0 +1,95 @@
+import { afterAll, expect, test } from "bun:test";
+import { WORK } from "./talk.ts";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { authorized, certs, demuxerFor, sameOrigin, token } from "./phone.ts";
+
+const req = (h: Record<string, string>) => new Request("https://192.168.1.50:8443/turn", { method: "POST", headers: h });
+
+test("only the exact token is accepted", () => {
+  expect(authorized(req({ authorization: "Bearer s3cret-token" }), "s3cret-token")).toBe(true);
+  expect(authorized(req({ authorization: "Bearer s3cret-tokeX" }), "s3cret-token")).toBe(false);
+  expect(authorized(req({ authorization: "Bearer s3cret" }), "s3cret-token")).toBe(false);
+  expect(authorized(req({}), "s3cret-token")).toBe(false);
+});
+
+test("cross-site requests are refused, same-origin and no-origin pass", () => {
+  expect(sameOrigin(req({ host: "192.168.1.50:8443", origin: "https://192.168.1.50:8443" }))).toBe(true);
+  expect(sameOrigin(req({ host: "192.168.1.50:8443" }))).toBe(true);
+  expect(sameOrigin(req({ host: "192.168.1.50:8443", origin: "https://evil.example" }))).toBe(false);
+  expect(sameOrigin(req({ host: "192.168.1.50:8443", "sec-fetch-site": "cross-site" }))).toBe(false);
+});
+
+test("only phone recording containers reach ffmpeg", () => {
+  expect(demuxerFor(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]))).toBe("matroska");
+  expect(demuxerFor(new TextEncoder().encode("OggS\0\0\0\0"))).toBe("ogg");
+  expect(demuxerFor(new TextEncoder().encode("\0\0\0\x18ftypmp42"))).toBe("mp4");
+  expect(demuxerFor(new TextEncoder().encode("#EXTM3U\nfile:///etc/passwd"))).toBeNull();
+  expect(demuxerFor(new TextEncoder().encode("ffconcat version 1.0"))).toBeNull();
+});
+
+test("the CA signs our LAN cert but cannot vouch for a real website; secrets are owner-only", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agent-talk-test-"));
+  const c = certs(["192.168.1.50"], dir);
+  const ok = Bun.spawnSync(["openssl", "verify", "-CAfile", c.caPem, c.crt]);
+  expect(ok.exitCode).toBe(0);
+
+  // Forge a cert for a public site with the same CA key: name constraints must reject it.
+  writeFileSync(join(dir, "evil.ext"), "subjectAltName=DNS:www.google.com,IP:142.250.72.4\n");
+  const run = (a: string[]) => Bun.spawnSync(a, { cwd: dir });
+  run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", "evil.key", "-out", "evil.csr", "-subj", "/CN=www.google.com"]);
+  run(["openssl", "x509", "-req", "-in", "evil.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-days", "30", "-extfile", "evil.ext", "-set_serial", "7", "-out", "evil.crt"]);
+  const evil = Bun.spawnSync(["openssl", "verify", "-CAfile", c.caPem, join(dir, "evil.crt")]);
+  expect(evil.exitCode).not.toBe(0);
+  expect(evil.stderr.toString() + evil.stdout.toString()).toMatch(/subtree violation|name constraint/i);
+
+  expect(statSync(dir).mode & 0o777).toBe(0o700);
+  expect(statSync(join(dir, "ca.key")).mode & 0o077).toBe(0);
+  token(dir);
+  expect(statSync(join(dir, "token")).mode & 0o777).toBe(0o600);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// bun test does not fire process "exit", so remove the scratch dir talk.ts made on import.
+afterAll(() => rmSync(WORK, { recursive: true, force: true }));
+
+test("speech skips code, the identity line and the spoken closer, and streams sentence by sentence", () => {
+  const { speechFilter } = require("./phone.ts");
+  const f = speechFilter();
+  const said: string[] = [];
+  for (const d of ["Assistant on Hermes here. ", "There are seventeen files in that repo. ", "Here's the list:\n```\na.ts\nb.ts", "\n```\n", "Want me to clean it up? ", "\n\n🗣️ Assistant: Seventeen files, mostly noise."])
+    said.push(...f.push(d));
+  said.push(...f.flush());
+  expect(said).toEqual(["There are seventeen files in that repo.", "Here's the list: It is on your screen.", "Want me to clean it up?"]);
+  expect(f.text).toContain("🗣️ Assistant:");
+});
+
+test("the speech queue sends the first sentence alone, then batches the rest, keeping cues in order", async () => {
+  const { speechQueue } = require("./talk.ts");
+  const calls: string[] = [];
+  let release!: () => void;
+  const firstDone = new Promise<void>(r => (release = r));
+  const q = speechQueue(async (t: string) => { calls.push(t); if (calls.length === 1) await firstDone; }, (c: any) => calls.push(`[cue ${c.text}]`));
+  q.push({ text: "You sound like you're holding your breath, Sam." });
+  q.push({ text: "Stop sweating the gain." });
+  q.push({ text: "Just talk." });
+  release();
+  await q.drain();
+  expect(calls).toEqual(["You sound like you're holding your breath, Sam.", "Stop sweating the gain. Just talk."]);
+  q.push({ text: "Done." }); q.push({ text: "x", cue: "/c.wav" }); q.push({ text: "After." });
+  await q.drain();
+  expect(calls.slice(2)).toEqual(["Done.", "[cue x]", "After."]);
+});
+
+test("a cue on an idle queue never wedges it: later speech still plays and drain finishes", async () => {
+  const { speechQueue } = require("./talk.ts");
+  const calls: string[] = [];
+  const q = speechQueue(async (t: string) => { calls.push(t); }, (c: any) => calls.push(`[cue ${c.text}]`));
+  q.push({ text: "One sec.", cue: "/busy.wav" });
+  await Bun.sleep(5);
+  q.push({ text: "Your working directory is your home folder." });
+  const done = await Promise.race([q.drain().then(() => "drained"), Bun.sleep(1000).then(() => "stuck")]);
+  expect(done).toBe("drained");
+  expect(calls).toEqual(["[cue One sec.]", "Your working directory is your home folder."]);
+});
