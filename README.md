@@ -19,17 +19,17 @@ you ── mic ──▶ ears (LFM3-Omni-2B, local) ──▶ brain ──▶ mo
 | Piece | Repo | Role |
 |---|---|---|
 | Mouth | [keegoid/agent-voice](https://github.com/keegoid/agent-voice) | Local TTS server (Qwen3-TTS, MLX): designed and cloned voices on `:8880` |
-| Mouth installer | [keegoid-nr/agent-voice-setup](https://github.com/keegoid-nr/agent-voice-setup) | One-command, checksum-pinned install of agent-voice, plus Claude Code voice cues |
+| Mouth installer | [keegoid/agent-voice-setup](https://github.com/keegoid/agent-voice-setup) | One-command, checksum-pinned install of agent-voice, plus Claude Code voice cues |
 | Conversation | this repo | Ears, brain routing, the talk loop, and the phone page |
 
 ## Quickstart
 
 About an hour the first time, mostly downloads (~25 GB). Needs macOS on Apple Silicon and enough memory for three models at once: measured, the brain below takes 21 GB, the mouth 8 GB and the ears 2 GB, so plan on **48 GB or more**. You also need [Bun](https://bun.sh), [uv](https://docs.astral.sh/uv/), `sox` and `ffmpeg` (`brew install sox ffmpeg`).
 
-1. **Mouth.** Install agent-voice with [agent-voice-setup](https://github.com/keegoid-nr/agent-voice-setup):
+1. **Mouth.** Install agent-voice with [agent-voice-setup](https://github.com/keegoid/agent-voice-setup):
 
    ```bash
-   git clone https://github.com/keegoid-nr/agent-voice-setup && cd agent-voice-setup && ./setup.sh
+   git clone https://github.com/keegoid/agent-voice-setup && cd agent-voice-setup && ./setup.sh
    ```
 
    Pick a voice when asked (Enter takes `fig_warm_deadpan`). Setup records one reference line in that voice and clones it, so every sentence is the same person. To use a recording of your own instead: `./setup.sh --voice my_voice --voice-reference me.wav --voice-reference-text "what I said in it"`.
