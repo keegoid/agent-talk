@@ -1,6 +1,6 @@
 # agent-talk
 
-Talk out loud with your AI agent on a Mac, fully offline if you want: speak, pause, and it answers in its own voice about a second and a half later. Use it at the Mac or from your phone on the same Wi-Fi.
+Talk out loud with your AI agent on a Mac, fully offline if you want: hold space while you speak, let go, and it answers in its own voice about a second later. Use it at the Mac or from your phone on the same Wi-Fi.
 
 ```
 you ── mic ──▶ ears (LFM3-Omni-2B, local) ──▶ brain ──▶ mouth (agent-voice, local) ──▶ speaker
@@ -59,11 +59,12 @@ About an hour the first time, mostly downloads (~25 GB). Needs macOS on Apple Si
 
    ```bash
    bun talk.ts --selftest       # one synthesized turn, no mic: proves ears, brain and mouth, prints timings
-   bun talk.ts --mic-check      # measures room noise and picks the start threshold
-   bun talk.ts                  # talk; pause to hand over; Ctrl-C to stop
+   bun talk.ts                  # hold space while you talk, let go to send; Ctrl-C to stop
    ```
 
 Optional after that: [Work mode](#work-mode-a-brain-with-tools) and [the phone](#phone).
+
+**Push to talk.** Nothing guesses when you are done: you hold space while you talk and let go to send, like the phone's button. Press space while the agent is talking to cut it off and talk instead. Holding needs a terminal that reports key releases (the kitty keyboard protocol: Ghostty, kitty, WezTerm, foot, recent iTerm2); anywhere else space toggles, press to talk and press again to send. The mic stays open while agent-talk runs, because opening it on a key press takes about half a second and clips your first word, but audio is kept only while you hold the key (plus 0.3 s before it) and is deleted after each turn.
 
 ## Your persona
 

@@ -4,11 +4,12 @@
  *
  *   ears   LFM3-Omni-2B on mlx-vlm        http://127.0.0.1:8890  (./serve-ears.sh)
  *   brain  any local OpenAI-compatible server   http://127.0.0.1:8000  (e.g. vllm-mlx or mlx_lm.server with Qwen)
- *   mouth  agent-voice Qwen3-TTS               http://127.0.0.1:8880  (persona voice: designed, or cloned with --clone)
+ *   mouth  agent-voice Qwen3-TTS               http://127.0.0.1:8880  (the persona's designed voice)
  *
  * Who is talking is persona.json (see config.ts).
  *
- *   bun talk.ts                  talk: speak, pause, the agent answers; Ctrl-C to stop
+ *   bun talk.ts                  talk: hold space while you speak, let go to send (space again cuts the reply off);
+ *                                Ctrl-C to stop
  *   bun talk.ts --selftest       one synthesized turn, no mic, with timings
  *   bun talk.ts --brain claude   think with Claude Code (Opus) or codex (GPT Sol) instead of the local Qwen;
  *                                ears and mouth stay local, the words go to that cloud agent
@@ -21,6 +22,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { brainMissing, runAgent } from "./brains.ts";
 import { PERSONA, personalityText } from "./config.ts";
+import { openKeys, openMic, peak, saveWav } from "./ptt.ts";
 
 export const EARS = process.env.AGENT_TALK_EARS ?? "http://127.0.0.1:8890";
 export const BRAIN = process.env.AGENT_TALK_BRAIN ?? "http://127.0.0.1:8000";
@@ -30,18 +32,6 @@ export const WORK = mkdtempSync(join(tmpdir(), "agent-talk-"));
 // Recordings and replies are private: remove them when the process ends, Ctrl-C included.
 process.on("exit", () => rmSync(WORK, { recursive: true, force: true }));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
-const PAUSE_SECONDS = process.env.AGENT_TALK_PAUSE ?? "1.2"; // silence that ends a turn
-/** A turn that sounds cut off keeps listening, up to this many more stretches of speech. */
-const MAX_CONTINUATIONS = 3;
-
-/** Did the speaker stop mid-thought? Trailing "...", a dash or comma, or no closing punctuation. */
-export function soundsUnfinished(text: string): boolean {
-  const t = text.trim();
-  if (!t) return false;
-  if (/(\.\.\.|…|[,;:\-–—])["”')]*$/.test(t)) return true;
-  return !/[.?!]["”')]*$/.test(t);
-}
-
 export function earsModel(): string {
   const root = join(HOME, ".cache/huggingface/hub/models--LiquidAI--LFM3-Omni-2B-MLX-4bit/snapshots");
   const snap = Bun.spawnSync(["ls", root]).stdout.toString().trim().split("\n")[0];
@@ -204,16 +194,16 @@ const MAC_SESSION = crypto.randomUUID();
 const SPOKEN_RULES = `This conversation is spoken out loud with ${PERSONA.user} at this Mac. Answer in one to three short, plain spoken sentences: no markdown, lists, code, emoji, identity line, or closer line. Check anything about this Mac with a tool before answering.`;
 
 /** Text deltas from a cloud agent turn (Claude Code or Codex), tool steps printed as they start. */
-async function* agentDeltas(heard: string): AsyncGenerator<string> {
-  const ctl = new AbortController();
-  for await (const ev of runAgent(MAC_BRAIN as "claude" | "codex", heard, MAC_SESSION, SPOKEN_RULES, ctl.signal)) {
+async function* agentDeltas(heard: string, signal: AbortSignal): AsyncGenerator<string> {
+  for await (const ev of runAgent(MAC_BRAIN as "claude" | "codex", heard, MAC_SESSION, SPOKEN_RULES, signal)) {
     if (ev.type === "delta") yield ev.text;
     else if (ev.type === "tool") console.log(`      ⚙ ${ev.tool}: ${ev.preview.slice(0, 120)}`);
     else if (ev.failed) console.error(`      ${MAC_BRAIN} turn failed`);
   }
 }
 
-async function turn(heard: string, brainId: string, tEnd: number, tStt0: number, tStt: number) {
+/** One reply. Aborting the signal (space pressed again) stops the brain and the speaker at once. */
+async function turn(heard: string, brainId: string, tEnd: number, tStt0: number, tStt: number, signal = new AbortController().signal) {
   console.log(`\nyou:  ${heard}`);
   if (!heard) return;
   history.push({ role: "user", content: heard });
@@ -227,45 +217,54 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
         model: brainId, stream: true, temperature: 0.8, max_tokens: 400,
         messages: [{ role: "system", content: SYSTEM }, ...history.slice(-20)],
       }),
+      signal,
     });
     if (!r.ok || !r.body) throw new Error(`brain ${r.status}`);
     stream = deltas(r.body);
-  } else stream = agentDeltas(heard);
+  } else stream = agentDeltas(heard, signal);
 
   const speaking: Promise<{ path: string; ms: number }>[] = [];
   let tFirstToken = 0, tFirstSentence = 0, tFirstAudio = 0, ttsMs = 0, audioS = 0;
   let pending = "", reply = "";
   let done = false;
+  let playing: ReturnType<typeof Bun.spawn> | null = null;
+  signal.addEventListener("abort", () => playing?.kill());
   const player = (async () => {
     for (let i = 0; ; i++) {
-      while (i >= speaking.length) { if (done) return; await Bun.sleep(10); }
+      while (i >= speaking.length) { if (done || signal.aborted) return; await Bun.sleep(10); }
+      if (signal.aborted) return;
       let job: { path: string; ms: number };
       try { job = await speaking[i]; } catch { continue; } // already reported by the mouth queue; keep talking
       const { path, ms } = job;
       ttsMs += ms; audioS += audioSeconds(path);
       if (!tFirstAudio) tFirstAudio = performance.now();
-      await Bun.spawn(["afplay", path]).exited;
+      playing = Bun.spawn(["afplay", path]);
+      await playing.exited;
+      playing = null;
     }
   })();
   // One voice model, as few calls as possible; the next batch synthesizes while this one plays.
   const mouth = speechQueue(async text => { const job = synthesize(text, speaking.length); speaking.push(job); await job; });
-  const say = (s: string) => { const t = forSpeech(s.split("🗣️")[0]); if (t && !isIdentityLine(t)) mouth.push({ text: t }); };
+  const say = (s: string) => { if (signal.aborted) return; const t = forSpeech(s.split("🗣️")[0]); if (t && !isIdentityLine(t)) mouth.push({ text: t }); };
 
-  {
+  try {
     for await (const delta of stream) {
+      if (signal.aborted) break;
       if (!tFirstToken) tFirstToken = performance.now();
       reply += delta; pending += delta;
       const [sentences, rest] = cutSentences(pending);
       pending = rest;
       for (const s of sentences) { if (!tFirstSentence) tFirstSentence = performance.now(); say(s); }
     }
-  }
+  } catch (e) { if (!signal.aborted) throw e; }
   if (pending.trim()) { if (!tFirstSentence) tFirstSentence = performance.now(); say(pending); }
   await mouth.drain();
   done = true;
   console.log(`${PERSONA.name.toLowerCase()}:  ${reply.trim()}`);
   await player;
-  history.push({ role: "assistant", content: reply.trim() });
+  if (signal.aborted) console.log("      [cut off]");
+  history.push({ role: "assistant", content: reply.trim() + (signal.aborted ? " [cut off]" : "") });
+  if (signal.aborted) return;
 
   const s = (t: number) => ((t - tEnd) / 1000).toFixed(2);
   console.log(
@@ -293,38 +292,6 @@ export function isIdentityLine(text: string): boolean {
   return new RegExp(`^${name}( on [\\w .-]+)? here\\.?$`, "i").test(text.trim());
 }
 
-/** Loudest sample in one second of room sound, 0..1. All zeros means macOS is blocking the mic. */
-function roomLevel(): number {
-  const r = Bun.spawnSync(["rec", "-q", "-c", "1", "-r", "16000", "-n", "stat", "trim", "0", "1"]);
-  const m = r.stderr.toString().match(/Maximum amplitude:\s+([\d.]+)/);
-  return m ? Number(m[1]) : 0;
-}
-
-/** Start threshold in percent: comfortably above the room's noise, never absurd. */
-export function thresholdFor(level: number): number {
-  return Math.min(6, Math.max(0.6, Math.round(level * 100 * 2.5 * 10) / 10));
-}
-
-function micCheck(): number {
-  const level = roomLevel();
-  if (level < 0.0005) {
-    console.error(
-      "The microphone is silent (all zeros). macOS is probably blocking this terminal app.\n" +
-        "Fix: System Settings → Privacy & Security → Microphone → turn on your terminal (e.g. Ghostty), then restart it.",
-    );
-    process.exit(1);
-  }
-  const threshold = thresholdFor(level);
-  console.log(`mic ok: room noise peaks at ${(level * 100).toFixed(1)}%, so a turn starts above ${threshold}%`);
-  return threshold;
-}
-
-function record(path: string, threshold: number): void {
-  // Records from the first sound until PAUSE_SECONDS of quiet: one spoken turn.
-  const t = `${threshold}%`;
-  Bun.spawnSync(["rec", "-q", "-c", "1", "-r", "16000", "-b", "16", path, "silence", "1", "0.1", t, "1", PAUSE_SECONDS, t]);
-}
-
 if (import.meta.main) {
   await preflight();
   await checkVoice();
@@ -348,29 +315,60 @@ if (import.meta.main) {
     const heard = await transcribe(wav, earsId);
     await turn(heard, brainId, tEnd, tEnd, performance.now());
   } else {
-    const threshold = micCheck();
-    if (process.argv.includes("--mic-check")) process.exit(0);
-    console.log(`Talk, then pause; ${PERSONA.name} answers. Ctrl-C to stop.`);
+    const mic = openMic();
+    process.on("exit", () => mic.close());
     // Greet out loud so the speakers are proven before anyone says a word.
     const hello = await synthesize(catchphrase(), 0);
     console.log(voiceNote());
     await Bun.spawn(["afplay", hello.path]).exited;
-    for (let n = 0; ; n++) {
-      const wav = join(WORK, `you-${n}.wav`);
-      process.stdout.write("\n🎙  listening…");
-      record(wav, threshold);
-      let tEnd = performance.now(), tStt0 = tEnd;
-      let heard = await transcribe(wav, earsId);
-      // Thinking pauses end a recording; if what was said so far sounds cut off, keep listening.
-      for (let more = 0; more < MAX_CONTINUATIONS && soundsUnfinished(heard); more++) {
-        process.stdout.write(`\n…  ${heard}  (go on)`);
-        const next = join(WORK, `you-${n}-${more + 1}.wav`);
-        record(next, threshold);
-        tEnd = tStt0 = performance.now();
-        heard = `${heard.replace(/(\.\.\.|…)\s*$/, "")} ${await transcribe(next, earsId)}`.trim();
+
+    let busy: Promise<void> = Promise.resolve();
+    let current: AbortController | null = null;
+    let n = 0;
+    let mode: "hold" | "toggle" = "toggle";
+    const ready = () => process.stdout.write(mode === "hold" ? "\n🎙  hold space to talk… " : "\n🎙  press space to talk… ");
+    const begin = () => {
+      if (mic.taking) return;
+      current?.abort(); // talking over the reply cuts it off
+      mic.start();
+      process.stdout.write(mode === "hold" ? "\r🔴 listening (let go to send)…  " : "\r🔴 listening (space to send)…    ");
+    };
+    const end = () => {
+      if (!mic.taking) return;
+      const pcm = mic.stop();
+      const tEnd = performance.now();
+      if (pcm.length < 16000 * 2 * 0.3) { process.stdout.write("\r   too short, nothing sent.        "); ready(); return; }
+      if (peak(pcm) === 0) {
+        console.error("\nThe microphone is silent (all zeros): macOS is blocking this terminal. System Settings → Privacy & Security →" +
+          " Microphone → turn on your terminal app, then restart it.");
+        ready(); return;
       }
-      process.stdout.write(" got it, thinking…");
-      await turn(heard, brainId, tEnd, tStt0, performance.now());
-    }
+      const ctl = new AbortController();
+      current = ctl;
+      const wav = join(WORK, `you-${n++}.wav`);
+      saveWav(wav, pcm);
+      process.stdout.write("\r   got it, thinking…               ");
+      const prev = busy;
+      busy = (async () => {
+        await prev; // a cut-off reply finishes unwinding first
+        if (ctl.signal.aborted) return;
+        const tStt0 = performance.now();
+        const heard = await transcribe(wav, earsId);
+        await turn(heard, brainId, tEnd, tStt0, performance.now(), ctl.signal);
+      })().catch(e => console.error(`\nturn failed: ${e}`)).finally(() => {
+        rmSync(wav, { force: true });
+        if (current === ctl) { current = null; ready(); }
+      });
+    };
+    mode = await openKeys(e => {
+      if (e.key === "interrupt") process.exit(0);
+      if (e.key !== "space") return;
+      if (mode === "hold") { if (e.kind === "press") begin(); else if (e.kind === "release") end(); }
+      else if (e.kind === "press") (mic.taking ? end : begin)();
+    });
+    console.log(mode === "hold"
+      ? `Hold space while you talk, let go to send. Space during a reply cuts ${PERSONA.name} off. Ctrl-C to stop.`
+      : `This terminal cannot report key releases: press space to talk, space again to send. Ctrl-C to stop.`);
+    ready();
   }
 }

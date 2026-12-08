@@ -1,11 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
-import { soundsUnfinished, synthesize, WORK } from "./talk.ts";
-
-test("a turn that trails off keeps listening; a finished one does not", () => {
-  for (const t of ["The...", "The…", "So I was thinking,", "and then —", "What about the", "\"The...\""]) expect(soundsUnfinished(t)).toBe(true);
-  for (const t of ["", "Hi.", "What time is it?", "Do it!", "He said \"no.\"", "Okay. Next one."]) expect(soundsUnfinished(t)).toBe(false);
-});
+import { synthesize, WORK } from "./talk.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
