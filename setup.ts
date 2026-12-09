@@ -49,14 +49,15 @@ const DRY = flag("dry-run");
 const ask = (q: string, fallback = "") => (flag("yes") ? fallback : (prompt(fallback ? `${q} [${fallback}]` : q) ?? "").trim() || fallback);
 /**
  * Numbered options; returns the chosen index. Enter takes the first. Anything else that is not a listed number is
- * asked again, never taken as a yes; with no input left at all, the last option (skip) is taken.
+ * asked again, never taken as a yes. With --yes or no input left at all, `skip` (the option that installs nothing)
+ * is taken, wherever it sits in the list.
  */
-function choose(q: string, options: string[]): number {
+function choose(q: string, options: string[], skip: number): number {
   console.log(`\n${q}\n${options.map((o, i) => `  ${i + 1}. ${o}`).join("\n")}`);
-  if (flag("yes")) return options.length - 1;
+  if (flag("yes")) return skip;
   for (;;) {
     const raw = prompt("Choose [1]");
-    if (raw === null) return options.length - 1;
+    if (raw === null) return skip;
     const t = raw.trim();
     if (t === "") return 0;
     const n = Number(t);
@@ -65,10 +66,11 @@ function choose(q: string, options: string[]): number {
   }
 }
 const up = (url: string) => fetch(url, { signal: AbortSignal.timeout(3000) }).then(r => r.ok, () => false);
-/** The port a server URL names (its scheme's default when none is written). */
-const portOf = (url: string) => { const u = new URL(url); return Number(u.port || (u.protocol === "https:" ? 443 : 80)); };
-/** The installers below serve plain HTTP on this Mac; true when the URL agent-talk will use is one they can serve. */
-const servable = (url: string) => { const u = new URL(url); return u.protocol === "http:" && ["127.0.0.1", "localhost"].includes(u.hostname); };
+const parse = (url: string) => { try { return new URL(url); } catch { return null; } };
+/** The port a server URL names (its scheme's default when none is written); NaN for a malformed URL. */
+const portOf = (url: string) => { const u = parse(url); return u ? Number(u.port || (u.protocol === "https:" ? 443 : 80)) : NaN; };
+/** The installers below serve plain HTTP at the root on this Mac; true when the URL agent-talk will use is one they can serve. */
+const servable = (url: string) => { const u = parse(url); return !!u && u.protocol === "http:" && ["127.0.0.1", "localhost"].includes(u.hostname) && (u.pathname === "/" || u.pathname === ""); };
 const isLocal = (url: string, port: number) => servable(url) && portOf(url) === port;
 const elsewhere = (what: string, url: string, port: number) =>
   console.log(`\n${what} is set to ${url}, but setup's installer serves plain http://127.0.0.1:${port}. Start yours at ${url}, or unset the variable.`);
@@ -151,7 +153,7 @@ const PIECES: Piece[] = [
     async fix() {
       const missing = ["uv", "sox", "ffmpeg"].filter(t => !Bun.which(t));
       if (!Bun.which("brew")) { console.log(`  Homebrew is not installed: see https://brew.sh, then run setup again (missing: ${missing.join(", ")}).`); return; }
-      if (choose(`Missing: ${missing.join(", ")}.`, ["Install them with Homebrew now", "Skip; I will install them myself"]) === 0)
+      if (choose(`Missing: ${missing.join(", ")}.`, ["Install them with Homebrew now", "Skip; I will install them myself"], 1) === 0)
         await run(["brew", "install", ...missing]);
     },
   },
@@ -165,7 +167,7 @@ const PIECES: Piece[] = [
       const pick = choose("The mouth (agent-voice, the voice agent-talk speaks with) is not running.", [
         `Install it now: ${existsSync(join(dir, ".git")) ? `use ${dir}` : `clone it to ${dir}`} and run its setup (about 8 GB of disk; it asks which voice)`,
         "Skip; I will install it myself",
-      ]);
+      ], 1);
       if (pick !== 0) return;
       if (!existsSync(join(dir, ".git")) && !(await run(["git", "clone", SOURCES.agentVoice, dir]))) return;
       const cues = ask("Also give Claude Code spoken cues from the same voice? (y/n)", "n").toLowerCase().startsWith("y");
@@ -182,7 +184,7 @@ const PIECES: Piece[] = [
         "Keep them running in the background, now and after login (recommended)",
         "Start them now, until I log out",
         "Skip; I will run ./serve-ears.sh myself",
-      ]);
+      ], 2);
       if (pick === 2) return;
       if (!earsSnapshot() && !(await run(["uvx", "--from", "huggingface_hub", "hf", "download", SOURCES.earsModel]))) return;
       const cmd = [join(HERE, "serve-ears.sh")];
@@ -202,7 +204,7 @@ const PIECES: Piece[] = [
       const skip = "Skip; I run my own OpenAI-compatible server (set AGENT_TALK_BRAIN if it is not on :8000)";
       // Below the recommended memory, skipping (and serving a smaller model of your own) comes first.
       const order = enough ? [install + " (recommended)", now, skip] : [skip, install, now];
-      const choice = order[choose("Brain:", order)]!;
+      const choice = order[choose("Brain:", order, order.indexOf(skip))]!;
       if (choice === skip) return;
       if (!Bun.which("vllm-mlx") && !(await run(["uv", "tool", "install", "vllm-mlx"]))) return;
       // Served on the port agent-talk will call (AGENT_TALK_BRAIN, or :8000), so the wait below and every turn find it.
