@@ -69,9 +69,15 @@ test("a 🗣️ label split across deltas is dropped whole, never half spoken", 
   const { speechFilter } = require("./talk.ts");
   const f = speechFilter();
   const said: string[] = [];
-  for (const d of ["Seventeen files in that repo. ", "\n🗣️ Ada on", " Codex: Mostly noise, ", "nothing to fix. "]) said.push(...f.push(d));
+  for (const d of ["Seventeen files in that repo. ", "\n🗣️ Assistant on", " Codex: Mostly noise, ", "nothing to fix. "]) said.push(...f.push(d));
   said.push(...f.flush());
   expect(said).toEqual(["Seventeen files in that repo.", "Mostly noise, nothing to fix."]);
+});
+
+test("a line-opening 🗣️ keeps a label that is not the persona's name", () => {
+  const { speechFilter } = require("./talk.ts");
+  const f = speechFilter();
+  expect([...f.push("🗣️ Chapter 2: Getting Started. "), ...f.flush()]).toEqual(["Chapter 2: Getting Started."]);
 });
 
 test("an inline 🗣️ keeps the words after it", () => {

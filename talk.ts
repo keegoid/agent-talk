@@ -197,11 +197,12 @@ export function forSpeech(text: string): string {
  * dropped. 🗣️ marks what is meant to be heard, so its text is spoken without the marker or its "Name:" label.
  */
 /**
- * Drops the 🗣️ marker that opens a line and the speaker label after it ("🗣️ Ada: Done." → "Done."), keeping
- * the words; an inline 🗣️ keeps everything after it (forSpeech drops the emoji). A label holds no sentence punctuation, so a label still streaming in is never cut and spoken before its colon arrives.
+ * Drops the 🗣️ marker that opens a line and, when it is the persona's own name, the speaker label after it
+ * ("🗣️ Ada: Done." → "Done."; "🗣️ Chapter 2: Go." keeps its words). An inline 🗣️ keeps everything after it
+ * (forSpeech drops the emoji). The label match holds no sentence punctuation, so a label still streaming in is never cut and spoken before its colon arrives.
  */
 export function unmarkSpoken(text: string): string {
-  return text.replace(/(^|\n)[ \t]*🗣️?[ \t]*(?:\p{L}[\p{L}\p{N} '-]{0,40}:\s)?/gu, "$1");
+  return text.replace(new RegExp(`(^|\\n)🗣️?[ \\t]*(?:${escapedName()}(?: on [\\p{L}\\p{N} '-]+)?:\\s)?`, "gu"), "$1");
 }
 
 export function speechFilter() {
@@ -313,10 +314,14 @@ export async function preflight() {
   if (down) { console.error(`${down.name} is not answering at ${down.url} — ${down.hint}`); process.exit(1); }
 }
 
+/** The persona's name, escaped for use inside a RegExp. */
+function escapedName(): string {
+  return PERSONA.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /** A harness's identity banner, never part of the answer ("Ada here.", "Ada on Codex here."). */
 export function isIdentityLine(text: string): boolean {
-  const name = PERSONA.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${name}( on [\\w .-]+)? here\\.?$`, "i").test(text.trim());
+  return new RegExp(`^${escapedName()}( on [\\w .-]+)? here\\.?$`, "i").test(text.trim());
 }
 
 if (import.meta.main) {
