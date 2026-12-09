@@ -17,12 +17,12 @@
  * The brain streams; each finished sentence goes to the mouth at once and plays in order,
  * so the agent starts talking before the reply is fully written.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAINS, isBrain, readLines, type BrainId } from "./brains.ts";
-import { HOME, PERSONA, personalityText } from "./config.ts";
-import { openKeys, openMic, peak, saveWav } from "./ptt.ts";
+import { HOME, PERSONA, STATE_DIR, personalityText } from "./config.ts";
+import { openKeys, openMic, peak, wavFile } from "./ptt.ts";
 
 export const EARS = process.env.AGENT_TALK_EARS ?? "http://127.0.0.1:8890";
 export const BRAIN = process.env.AGENT_TALK_BRAIN ?? "http://127.0.0.1:8000";
@@ -50,8 +50,9 @@ export async function brainModel(): Promise<string> {
   return (await r.json()).data[0].id;
 }
 
-export async function transcribe(wav: string, model: string): Promise<string> {
-  const data = Buffer.from(readFileSync(wav)).toString("base64");
+/** Speech to text from WAV bytes, kept in memory: recordings never touch the disk. */
+export async function transcribe(wav: Uint8Array, model: string): Promise<string> {
+  const data = Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength).toString("base64");
   const r = await fetch(`${EARS}/v1/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -80,8 +81,8 @@ export async function checkVoice(): Promise<string> {
   } catch { return "voice: unknown"; } // preflight already named a dead mouth
 }
 
-/** Speak one sentence: returns the wav path and how long synthesis took. */
-export async function synthesize(text: string, n: number, retried = false): Promise<{ path: string; ms: number }> {
+/** Speak one sentence: returns the WAV bytes and how long synthesis took. */
+export async function synthesize(text: string, retried = false): Promise<{ wav: Uint8Array; ms: number }> {
   const t0 = performance.now();
   const r = await fetch(`${MOUTH}/v1/audio/speech`, {
     method: "POST",
@@ -91,12 +92,24 @@ export async function synthesize(text: string, n: number, retried = false): Prom
   if (!r.ok) {
     const detail = await r.text();
     // One rare bad sample (cut short or overlong) is worth one more try; a second failure is reported.
-    if (r.status >= 500 && !retried) return synthesize(text, n, true);
+    if (r.status >= 500 && !retried) return synthesize(text, true);
     throw new Error(`mouth ${r.status}: ${detail}`);
   }
-  const path = join(WORK, `say-${crypto.randomUUID()}-${n}.wav`);
-  writeFileSync(path, Buffer.from(await r.arrayBuffer()));
-  return { path, ms: performance.now() - t0 };
+  return { wav: new Uint8Array(await r.arrayBuffer()), ms: performance.now() - t0 };
+}
+
+/**
+ * A fixed line (greeting, cue) synthesized once and kept in STATE_DIR/cues, keyed by voice and text, so startup
+ * skips those TTS calls and each cue sounds the same every time. Delete the folder after changing a voice.
+ */
+export async function cachedClip(text: string): Promise<Uint8Array> {
+  const dir = join(STATE_DIR, "cues");
+  const f = join(dir, new Bun.CryptoHasher("sha256").update(`${VOICE_NAME}\n${text}`).digest("hex").slice(0, 32) + ".wav");
+  if (existsSync(f)) return new Uint8Array(readFileSync(f));
+  const { wav } = await synthesize(text);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(f, wav, { mode: 0o600 });
+  return wav;
 }
 
 /** 16-bit PCM from a WAV file, read from its chunks rather than a fixed 44-byte header. */
@@ -219,6 +232,7 @@ export async function qwenStream(model: string, system: string, history: Turn[],
   return deltas(r.body);
 }
 
+/** cue: a pre-made clip, as base64 WAV, played in order with the speech. */
 export type SpeechItem = { text: string; cue?: string };
 /**
  * Every Qwen3-TTS call re-designs the voice from its description, so each call can sound a little
@@ -330,7 +344,7 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
 
   const stream = MAC_BRAIN ? agentDeltas(MAC_BRAIN, heard, signal) : await qwenStream(brainId, SYSTEM, history, signal);
 
-  const speaking: Promise<{ path: string; ms: number }>[] = [];
+  const speaking: Promise<{ wav: Uint8Array; ms: number }>[] = [];
   let tFirstToken = 0, tFirstSentence = 0, tFirstAudio = 0, ttsMs = 0, audioS = 0;
   let done = false;
   let wake = () => {};
@@ -340,17 +354,17 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
     for (let i = 0; ; i++) {
       while (i >= speaking.length) { if (done || signal.aborted) return; await new Promise<void>(r => (wake = r)); }
       if (signal.aborted) return;
-      let job: { path: string; ms: number };
+      let job: { wav: Uint8Array; ms: number };
       try { job = await speaking[i]!; } catch { continue; } // already reported by the mouth queue; keep talking
       let clip: Clip;
-      try { clip = wavClip(readFileSync(job.path)); } catch (e) { console.error(`      speaker: ${e}`); continue; } // skip a bad clip, keep talking
+      try { clip = wavClip(job.wav); } catch (e) { console.error(`      speaker: ${e}`); continue; } // skip a bad clip, keep talking
       ttsMs += job.ms; audioS += clipSeconds(clip);
       if (!tFirstAudio) tFirstAudio = performance.now();
       await SPEAKER.play(clip, signal);
     }
   })();
   // One voice model, as few calls as possible; the next batch synthesizes while this one plays.
-  const mouth = speechQueue(async text => { const job = synthesize(text, speaking.length); speaking.push(job); nudge(); await job; });
+  const mouth = speechQueue(async text => { const job = synthesize(text); speaking.push(job); nudge(); await job; });
   const say = (s: string) => {
     if (signal.aborted) return;
     if (!tFirstSentence) tFirstSentence = performance.now();
@@ -429,19 +443,18 @@ if (import.meta.main) {
     console.log(`said: ${question}`);
     console.log(voiceNote);
     const tEnd = performance.now();
-    const heard = await transcribe(wav, earsId);
+    const heard = await transcribe(new Uint8Array(readFileSync(wav)), earsId);
     await turn(heard, brainId, tEnd, tEnd, performance.now());
   } else {
     const mic = openMic();
     process.on("exit", () => mic.close());
     // Greet out loud so the speakers are proven before anyone says a word.
-    const hello = await synthesize(PERSONA.catchphrase, 0);
+    const hello = await cachedClip(PERSONA.catchphrase);
     console.log(voiceNote);
-    await SPEAKER.play(wavClip(readFileSync(hello.path)));
+    await SPEAKER.play(wavClip(hello));
 
     let busy: Promise<void> = Promise.resolve();
     let current: AbortController | null = null;
-    let n = 0;
     let mode: "hold" | "toggle" = "toggle";
     const ready = () => process.stdout.write(mode === "hold" ? "\n🎙  hold space to talk… " : "\n🎙  press space to talk… ");
     const begin = () => {
@@ -462,8 +475,7 @@ if (import.meta.main) {
       }
       const ctl = new AbortController();
       current = ctl;
-      const wav = join(WORK, `you-${n++}.wav`);
-      saveWav(wav, pcm);
+      const wav = wavFile(pcm);                         // in memory only: the recording never touches the disk
       process.stdout.write("\r   got it, thinking…               ");
       const prev = busy;
       busy = (async () => {
@@ -473,7 +485,6 @@ if (import.meta.main) {
         const heard = await transcribe(wav, earsId);
         await turn(heard, brainId, tEnd, tStt0, performance.now(), ctl.signal);
       })().catch(e => console.error(`\nturn failed: ${e}`)).finally(() => {
-        rmSync(wav, { force: true });
         if (current === ctl) { current = null; ready(); }
       });
     };
