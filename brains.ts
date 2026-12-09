@@ -219,7 +219,6 @@ process.on("exit", () => { for (const p of claudeProcs) try { p.kill("SIGKILL");
 function startClaude(key: string, instructions: string): LiveClaude {
   const proc = Bun.spawn(claudeArgs(instructions, threads.get(key)), { cwd: AGENT_CWD, env: agentEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   claudeProcs.add(proc);
-  void proc.exited.then(() => claudeProcs.delete(proc));
   let tail = "";
   void (async () => { for await (const c of proc.stderr.pipeThrough(new TextDecoderStream())) tail = (tail + c).slice(-2000); })().catch(() => {});
   const reader = proc.stdout.pipeThrough(new TextDecoderStream()).getReader();
@@ -235,6 +234,8 @@ function startClaude(key: string, instructions: string): LiveClaude {
       reader.cancel().catch(() => {});
     },
   };
+  // However it exits (ended, crashed), its idle timer and map entry go with it.
+  void proc.exited.then(() => { claudeProcs.delete(proc); s.end(); });
   return s;
 }
 
