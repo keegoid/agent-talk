@@ -94,7 +94,7 @@ Talk mode is the local model and nothing else. Work mode hands your words to a r
 | Brain | Runs | Setup |
 |---|---|---|
 | Hermes · local Qwen | Offline | [Hermes Agent](https://github.com/NousResearch/hermes-agent) with `model.provider: custom`, `model.base_url: http://127.0.0.1:8000/v1` and `model.default` set to the served model in `~/.hermes/config.yaml`. In `~/.hermes/.env` set `API_SERVER_ENABLED=true` and `API_SERVER_KEY=` a long random string, then keep `hermes gateway run` going (it serves `:8642`). `bun talk.ts --brain hermes` at the Mac, where tools that need approval are denied; on the phone its approvals arrive as Allow once / Deny. |
-| Claude Code · Opus | Cloud, your Claude subscription | The `claude` CLI, signed in, and `codeDirs` set. `bun talk.ts --brain claude` |
+| Claude Code · Opus | Cloud, your Claude subscription | The `claude` CLI, signed in, and `codeDirs` set. `bun talk.ts --brain claude`. One Claude Code process stays open per conversation for follow-ups (closed after 10 idle minutes), and voice turns skip your MCP servers. |
 | Codex · GPT Sol | Cloud, your ChatGPT subscription | The `codex` CLI, signed in, and `codeDirs` set. `bun talk.ts --brain codex` |
 
 Ears and mouth stay on your Mac whichever brain thinks; only the transcribed words go to a cloud brain, and only if you pick one.

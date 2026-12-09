@@ -470,6 +470,7 @@ if (import.meta.main) {
     const tEnd = performance.now();
     const heard = await transcribe(new Uint8Array(readFileSync(wav)), earsId);
     await turn(heard, brainId, tEnd, tEnd, performance.now());
+    process.exit(0);                                    // a brain kept running for follow-ups must not hold the self-test open
   } else {
     const mic = openMic();
     process.on("exit", () => mic.close());
