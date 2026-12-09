@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { ADULT_PRESETS, PRESETS, personalityText, presetText } from "./config.ts";
-import { DESCRIPTIONS } from "./setup.ts";
+import { DESCRIPTIONS, plistXml } from "./setup.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const ada = { name: "Ada", user: "Sam", adult: false };
 
@@ -33,4 +36,15 @@ test("a name with replacement tokens stays literal", () => {
 
 test("placeholders are filled in one pass, so a name containing {user} stays literal", () => {
   expect(presetText("companion", { name: "{user}bot", user: "Sam", adult: false })).toContain("You are {user}bot:");
+});
+
+test("setup's LaunchAgent is a valid plist, with odd characters in arguments escaped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "at-plist-")), f = join(dir, "a.plist");
+  try {
+    writeFileSync(f, plistXml("com.agent-talk.test", ["/x/serve", "--kwargs", '{"a":1}', "a&b<c>"], "/tmp/x.log"));
+    expect(Bun.spawnSync(["plutil", "-lint", f]).exitCode).toBe(0);
+    const json = JSON.parse(Bun.spawnSync(["plutil", "-convert", "json", "-o", "-", f]).stdout.toString());
+    expect(json.ProgramArguments).toEqual(["/x/serve", "--kwargs", '{"a":1}', "a&b<c>"]);
+    expect(json.KeepAlive).toBe(true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
