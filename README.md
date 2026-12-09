@@ -14,16 +14,46 @@ you ── mic ──▶ ears (LFM3-Omni-2B, local) ──▶ brain ──▶ mo
 - **Pick the brain.** Talk mode is the direct local model. Work mode hands your words to a real agent with tools: Hermes on the local model, Claude Code, or Codex. Ears and mouth stay on your Mac whichever brain thinks; only the transcribed words go to a cloud brain, and only if you pick one.
 - **Phone.** `bun phone.ts` serves a hold-to-talk page over HTTPS on your LAN, signed by a private CA that is name-constrained to private addresses, with a per-install token that never leaves the URL fragment.
 
-## The pieces
+## agent-voice and agent-talk
 
-| Piece | Repo | Role |
+[agent-voice](https://github.com/keegoid/agent-voice) is a **voice**: a local text-to-speech server, and with its `setup/setup.sh` (formerly the separate agent-voice-setup repo) spoken cues for Claude Code. It talks *at* you. agent-talk is the **conversation** built on that voice:
+
+| | agent-voice (with its setup) | agent-talk |
 |---|---|---|
-| Mouth | [keegoid/agent-voice](https://github.com/keegoid/agent-voice) | Local TTS server (Qwen3-TTS VoiceDesign, MLX) on `:8880`, with a one-command installer (`setup/setup.sh`) that also wires Claude Code voice cues |
-| Conversation | this repo | Ears, brain routing, the talk loop, and the phone page |
+| Speaks text aloud in a designed voice | ✅ | ✅ uses agent-voice for it |
+| Hears you (local speech-to-text) | ❌ | ✅ |
+| Answers you, out loud, turn after turn | ❌ | ✅ hold space, talk, let go |
+| Picks the brain: a local model, or an agent with tools (Hermes, Claude Code, Codex) | ❌ | ✅ |
+| Personalities and a named agent | ❌ | ✅ four ready-made, or your own |
+| Talk from your phone | ❌ | ✅ |
+
+If you already installed agent-voice with agent-voice-setup, you have the voice; agent-talk's setup finds it and adds the rest.
 
 ## Quickstart
 
-About an hour the first time, mostly downloads (~25 GB). Needs macOS on Apple Silicon and enough memory for three models at once: measured, the brain below takes 21 GB, the mouth 8 GB and the ears 2 GB, so plan on **48 GB or more**. You also need [Bun](https://bun.sh), [uv](https://docs.astral.sh/uv/), `sox` and `ffmpeg` (`brew install sox ffmpeg`).
+One command. Needs macOS on Apple Silicon; plan on **48 GB of memory or more** for the recommended local brain (measured: brain 21 GB, mouth 8 GB, ears 2 GB) and about an hour the first time, mostly downloads (the brain alone is about 20 GB).
+
+```bash
+git clone https://github.com/keegoid/agent-talk && cd agent-talk && ./setup.sh
+```
+
+It checks each piece and, for anything missing, gives you options instead of guessing:
+
+| Step | What it offers |
+|---|---|
+| Tools | Install `uv`, `sox`, `ffmpeg` with Homebrew (and Bun, if needed) |
+| Mouth | Clone [agent-voice](https://github.com/keegoid/agent-voice) next to agent-talk and run its setup, with or without Claude Code voice cues |
+| Ears | Download LFM3-Omni-2B and keep it running in the background (a LaunchAgent), start it only until you log out, or skip |
+| Brain | Install vllm-mlx with Qwen3.6-35B and keep it running, run it only until you log out, or skip and use your own OpenAI-compatible server (`AGENT_TALK_BRAIN`) |
+| Your agent | Name it, pick its voice and personality (it can play each one introducing itself) |
+| Self-test | One spoken turn, with timings |
+
+It is safe to re-run: it only touches what is missing. `./setup.sh --check` reports each piece, `./setup.sh --dry-run` shows what every option would run, and `bun setup.ts --persona-only` changes just your agent. Background servers log to `~/.agent-talk/logs/`.
+
+Then talk: `bun talk.ts` at the Mac, or `bun phone.ts` for your phone.
+
+<details>
+<summary>Doing it by hand instead</summary>
 
 1. **Mouth.** Install agent-voice with its [setup script](https://github.com/keegoid/agent-voice/tree/main/setup):
 
@@ -52,7 +82,7 @@ About an hour the first time, mostly downloads (~25 GB). Needs macOS on Apple Si
 
    With less memory, serve a smaller Qwen. Keep it running with a LaunchAgent once you are happy with it.
 
-4. **Persona.** Run `bun setup.ts`: name your agent, pick a voice and a personality (it can play each one introducing itself), and it writes `~/.agent-talk/persona.json`. Without it you get the `companion` personality under the name "Assistant".
+4. **Persona.** Run `bun setup.ts --persona-only`: name your agent, pick a voice and a personality (it can play each one introducing itself), and it writes `~/.agent-talk/persona.json`. Without it you get the `companion` personality under the name "Assistant".
 
 5. **Check, then talk.**
 
@@ -61,7 +91,9 @@ About an hour the first time, mostly downloads (~25 GB). Needs macOS on Apple Si
    bun talk.ts                  # hold space while you talk, let go to send; Ctrl-C to stop
    ```
 
-Optional after that: [Work mode](#work-mode-a-brain-with-tools) and [the phone](#phone).
+</details>
+
+Optional: [Work mode](#work-mode-a-brain-with-tools) and [the phone](#phone).
 
 **Push to talk.** Nothing guesses when you are done: you hold space while you talk and let go to send, like the phone's button. Press space while the agent is talking to cut it off and talk instead. Holding needs a terminal that reports key releases (the kitty keyboard protocol: Ghostty, kitty, WezTerm, foot, recent iTerm2); anywhere else space toggles, press to talk and press again to send. The mic stays open while agent-talk runs, because opening it on a key press takes about half a second and clips your first word, but audio is kept only while you hold the key (plus 0.3 s before it) and is deleted after each turn.
 
