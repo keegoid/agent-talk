@@ -54,15 +54,47 @@ test("the CA signs our LAN cert but cannot vouch for a real website; secrets are
 // bun test does not fire process "exit", so remove the scratch dir talk.ts made on import.
 afterAll(() => rmSync(WORK, { recursive: true, force: true }));
 
-test("speech skips code, the identity line and the spoken closer, and streams sentence by sentence", () => {
-  const { speechFilter } = require("./phone.ts");
+test("speech skips code and the identity line, speaks the 🗣️ line without its label, and streams sentence by sentence", () => {
+  const { speechFilter } = require("./talk.ts");
   const f = speechFilter();
   const said: string[] = [];
-  for (const d of ["Assistant on Hermes here. ", "There are seventeen files in that repo. ", "Here's the list:\n```\na.ts\nb.ts", "\n```\n", "Want me to clean it up? ", "\n\n🗣️ Assistant: Seventeen files, mostly noise."])
+  for (const d of ["**Assistant on Hermes here.** ", "There are seventeen files in that repo. ", "Here's the list:\n```\na.ts\nb.ts", "\n```\n", "Want me to clean it up? ", "\n\n🗣️ Assistant: Seventeen files, mostly noise."])
     said.push(...f.push(d));
   said.push(...f.flush());
-  expect(said).toEqual(["There are seventeen files in that repo.", "Here's the list: It is on your screen.", "Want me to clean it up?"]);
+  expect(said).toEqual(["There are seventeen files in that repo.", "Here's the list: It is on your screen.", "Want me to clean it up?", "Seventeen files, mostly noise."]);
   expect(f.text).toContain("🗣️ Assistant:");
+});
+
+test("a 🗣️ label split across deltas is dropped whole, never half spoken", () => {
+  const { speechFilter } = require("./talk.ts");
+  const f = speechFilter();
+  const said: string[] = [];
+  for (const d of ["Seventeen files in that repo. ", "\n🗣️ Assistant on", " Codex: Mostly noise, ", "nothing to fix. "]) said.push(...f.push(d));
+  said.push(...f.flush());
+  expect(said).toEqual(["Seventeen files in that repo.", "Mostly noise, nothing to fix."]);
+});
+
+test("an indented 🗣️ line and a punctuated persona name are unmarked without losing words", () => {
+  const { speechFilter, unmarkSpoken } = require("./talk.ts");
+  const f = speechFilter();
+  const said: string[] = [];
+  for (const d of ["Everything is finished now.\n  ", "🗣️ Assist", "ant on Codex", ": Nothing", " left to do. "]) said.push(...f.push(d));
+  said.push(...f.flush());
+  expect(said).toEqual(["Everything is finished now.", "Nothing left to do."]);
+  expect(unmarkSpoken("x\n🗣️ Chapter 2: Go.")).toBe("x\nChapter 2: Go.");
+});
+
+test("a line-opening 🗣️ keeps a label that is not the persona's name", () => {
+  const { speechFilter } = require("./talk.ts");
+  const f = speechFilter();
+  expect([...f.push("🗣️ Chapter 2: Getting Started. "), ...f.flush()]).toEqual(["Chapter 2: Getting Started."]);
+});
+
+test("an inline 🗣️ keeps the words after it", () => {
+  const { speechFilter } = require("./talk.ts");
+  const f = speechFilter();
+  const said = [...f.push("Read 🗣️ Chapter 2: Getting Started. "), ...f.flush()];
+  expect(said.map(s => s.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, ""))).toEqual(["Read Chapter 2: Getting Started."]);
 });
 
 test("the speech queue sends the first sentence alone, then batches the rest, keeping cues in order", async () => {

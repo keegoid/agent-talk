@@ -8,9 +8,7 @@
  * Ears and mouth stay local whichever brain is picked; only the transcribed words and the agent's own
  * tool traffic leave the Mac for a cloud brain. Talk mode never uses these: it is the direct local Qwen.
  */
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { PERSONA, codeDirsProblem } from "./config.ts";
+import { HOME, PERSONA, codeDirsProblem } from "./config.ts";
 
 export type BrainId = "hermes" | "claude" | "codex";
 export const BRAINS: Record<BrainId, { label: string; offline: boolean }> = {
@@ -25,7 +23,6 @@ export type BrainEvent =
   | { type: "tool"; tool: string; preview: string }
   | { type: "done"; text: string; failed?: boolean };
 
-const HOME = homedir();
 const CLAUDE_MODEL = process.env.AGENT_TALK_CLAUDE_MODEL ?? "opus";
 const CODEX_MODEL = process.env.AGENT_TALK_CODEX_MODEL ?? "gpt-6.1-sol";
 const CODEX_EFFORT = process.env.AGENT_TALK_CODEX_EFFORT ?? "medium";          // voice wants an answer in seconds, not minutes
@@ -41,7 +38,6 @@ function remember(key: string, id: string) {
   if (!threads.has(key) && threads.size >= MAX_THREADS) threads.delete(threads.keys().next().value!);
   threads.set(key, id);
 }
-export const forgetThread = (brain: BrainId, session: string) => threads.delete(`${brain}:${session}`);
 
 /**
  * Only what the CLIs need to run and find their own login. Everything else (tokens, cloud keys, API keys that
@@ -116,6 +112,17 @@ export function codexEvents(line: string, onSession: (id: string) => void): Brai
   return [];
 }
 
+/** Complete lines from a text stream; a line split across chunks is joined, an unterminated last line dropped. */
+export async function* readLines(reader: { read(): Promise<{ done: boolean; value?: string }> }): AsyncGenerator<string> {
+  let buf = "";
+  for (let c = await reader.read(); !c.done; c = await reader.read()) {
+    buf += c.value ?? "";
+    const lines = buf.split("\n");
+    buf = lines.pop() ?? "";
+    yield* lines;
+  }
+}
+
 function preview(input: unknown): string {
   if (!input || typeof input !== "object") return "";
   const o = input as Record<string, unknown>;
@@ -149,15 +156,12 @@ export async function* runAgent(brain: "claude" | "codex", prompt: string, sessi
   const parse = brain === "claude" ? claudeEvents : codexEvents;
   let finished = false;
   try {
-    let buf = "";
-    for (let c = await reader.read().catch(() => ({ done: true, value: "" })); !c.done; c = await reader.read().catch(() => ({ done: true, value: "" }))) {
-      buf += c.value;
-      const lines = buf.split("\n"); buf = lines.pop() ?? "";
-      for (const line of lines) for (const ev of parse(line, id => remember(key, id))) {
+    try {
+      for await (const line of readLines(reader)) for (const ev of parse(line, id => remember(key, id))) {
         if (ev.type === "done") finished = true;
         yield ev;
       }
-    }
+    } catch { /* a read that fails after kill() is the end of the stream */ }
     const code = await Promise.race([p.exited, Bun.sleep(5000).then(() => "still running")]);
     await Promise.race([errDone, Bun.sleep(200)]);
     if (!finished) {
