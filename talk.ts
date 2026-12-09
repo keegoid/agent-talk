@@ -108,10 +108,14 @@ export function wavClip(bytes: Uint8Array): Clip {
   let rate = 0, channels = 0, bits = 0, encoding = 0;
   for (let o = 12; o + 8 <= bytes.length;) {
     const id = tag(o), n = v.getUint32(o + 4, true);
-    if (id === "fmt ") { encoding = v.getUint16(o + 8, true); channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); bits = v.getUint16(o + 22, true); }
+    if (id === "fmt ") {
+      if (n < 16 || o + 8 + n > bytes.length) throw new Error("WAV fmt chunk is cut short");
+      encoding = v.getUint16(o + 8, true);
+      // Extensible: the real encoding is the first two bytes of the subformat GUID (1 = PCM).
+      if (encoding === 0xfffe) encoding = n >= 40 ? v.getUint16(o + 8 + 24, true) : 0; channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); bits = v.getUint16(o + 22, true); }
     if (id === "data") {
-      // 1 is plain PCM; 0xFFFE (extensible) carries 16-bit PCM from many writers. Anything else is compressed.
-      if ((encoding !== 1 && encoding !== 0xfffe) || bits !== 16 || !rate || !channels)
+      // Only plain 16-bit PCM (format 1, or extensible with a PCM subformat); anything else is compressed or float.
+      if (encoding !== 1 || bits !== 16 || !rate || !channels)
         throw new Error(`unsupported WAV: format ${encoding}, ${bits}-bit, ${rate} Hz, ${channels} ch`);
       return { rate, channels, pcm: bytes.subarray(o + 8, Math.min(bytes.length, o + 8 + n)) };
     }
@@ -136,8 +140,8 @@ export function speaker() {
       { stdin: "pipe", stdout: "ignore", stderr: "pipe" });
     void proc.exited.then(async code => {
       if (p !== proc) return;                                   // replaced or stopped on purpose
+      p = null; endsAt = 0; release(false);                    // release first: the error text can take a while
       console.error(`      speaker: play exited ${code}: ${(await new Response(proc.stderr).text()).trim().slice(-300)}`);
-      p = null; endsAt = 0; release(false);
     });
     return proc;
   }
@@ -149,7 +153,9 @@ export function speaker() {
       const f = `${c.rate}/${c.channels}`;
       if (!p || p.exitCode !== null || f !== format) { stop(); p = spawnPlayer(c); format = f; }
       // A player that died between clips refuses the write (EPIPE); its exit handler already reported it.
-      try { p.stdin.write(c.pcm); void Promise.resolve(p.stdin.flush()).catch(() => {}); } catch { /* reported on exit */ }
+      const proc = p;
+      try { proc.stdin.write(c.pcm); } catch { return false; }  // a player that died between clips refuses the write
+      void Promise.resolve(proc.stdin.flush()).catch(() => { if (p === proc) stop(); }); // a failed flush ends this player and releases its waits
       endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
       return new Promise<boolean>(resolve => {
         const finish = (played: boolean) => { clearTimeout(t); waiting.delete(finish); signal?.removeEventListener("abort", onAbort); resolve(played); };
