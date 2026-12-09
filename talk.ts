@@ -202,7 +202,7 @@ export function forSpeech(text: string): string {
  * (forSpeech drops the emoji). Indentation before the marker is kept, so text already spoken never shifts.
  */
 export function unmarkSpoken(text: string): string {
-  return text.replace(new RegExp(`(^|\\n[ \\t]*)🗣️?[ \\t]*(?:${escapedName()}(?: on [^:\\n]+)?:\\s)?`, "gu"), "$1");
+  return text.replace(new RegExp(`((?:^|\\n)[ \\t]*)🗣️?[ \\t]*(?:${escapedName()}(?: on [^:\\n]+)?:\\s)?`, "gu"), "$1");
 }
 
 export function speechFilter() {
