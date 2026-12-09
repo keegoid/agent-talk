@@ -72,7 +72,7 @@ const parse = (url: string) => { try { return new URL(url); } catch { return nul
 /** The port a server URL names (its scheme's default when none is written); NaN for a malformed URL. */
 const portOf = (url: string) => { const u = parse(url); return u ? Number(u.port || (u.protocol === "https:" ? 443 : 80)) : NaN; };
 /** The installers below serve plain HTTP at the root on this Mac; true when the URL agent-talk will use is one they can serve. */
-const servable = (url: string) => { const u = parse(url); return !!u && u.protocol === "http:" && ["127.0.0.1", "localhost"].includes(u.hostname) && (u.pathname === "/" || u.pathname === ""); };
+const servable = (url: string) => { const u = parse(url); return !!u && u.protocol === "http:" && ["127.0.0.1", "localhost"].includes(u.hostname) && (u.pathname === "/" || u.pathname === "") && !u.search && !u.hash; };
 const isLocal = (url: string, port: number) => servable(url) && portOf(url) === port;
 const elsewhere = (what: string, url: string, port: number) =>
   console.log(`\n${what} is set to ${url}, but setup's installer serves plain http://127.0.0.1:${port}. Start yours at ${url}, or unset the variable.`);
@@ -188,6 +188,7 @@ const PIECES: Piece[] = [
         "Skip; I will run ./serve-ears.sh myself",
       ], 2);
       if (pick === 2) return;
+      if (!Bun.which("uv")) { console.log("  The ears need uv (see tools above); run setup again once it is installed."); return; }
       if (!earsSnapshot() && !(await run(["uvx", "--from", "huggingface_hub", "hf", "download", SOURCES.earsModel]))) return;
       const cmd = [join(HERE, "serve-ears.sh")];
       if (pick === 0 ? await launchAgent("ears", cmd) : startNow("ears", cmd)) await waitFor(`${EARS}/v1/models`, "the ears", 5);
@@ -208,6 +209,7 @@ const PIECES: Piece[] = [
       const order = enough ? [install + " (recommended)", now, skip] : [skip, install, now];
       const choice = order[choose("Brain:", order, order.indexOf(skip))]!;
       if (choice === skip) return;
+      if (!Bun.which("uv")) { console.log("  The brain needs uv (see tools above); run setup again once it is installed."); return; }
       if (!Bun.which("vllm-mlx") && !(await run(["uv", "tool", "install", "vllm-mlx"]))) return;
       // Served on the port agent-talk will call (AGENT_TALK_BRAIN, or :8000), so the wait below and every turn find it.
       const cmd = [Bun.which("vllm-mlx") ?? join(HOME, ".local/bin/vllm-mlx"), "serve", SOURCES.brainModel, "--port", String(portOf(BRAIN)), ...SOURCES.brainArgs];

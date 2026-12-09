@@ -11,9 +11,12 @@ if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
   exit 1
 fi
 
-# --check, --dry-run and --yes never install anything, Bun included.
-safe=0
-for a in "$@"; do [[ "$a" == "--check" || "$a" == "--dry-run" || "$a" == "--yes" ]] && safe=1; done
+# --check, --dry-run and --yes never install anything, Bun included. Flags are read first, in any order.
+safe=0 dry=0
+for a in "$@"; do
+  [[ "$a" == "--check" || "$a" == "--dry-run" || "$a" == "--yes" ]] && safe=1
+  [[ "$a" == "--dry-run" ]] && dry=1
+done
 
 if ! command -v bun >/dev/null 2>&1; then
   if [[ "$safe" -eq 1 ]]; then
@@ -30,9 +33,9 @@ if ! command -v bun >/dev/null 2>&1; then
 fi
 
 # Nothing is installed under --check, --dry-run or --yes, project dependencies included (setup.ts needs none).
-for a in "$@"; do
-  [[ "$a" == "--dry-run" ]] && echo "  $ bun install --frozen-lockfile    (skipped in a dry run)"
-  [[ "$a" == "--check" || "$a" == "--dry-run" || "$a" == "--yes" ]] && exec bun setup.ts "$@"
-done
+if [[ "$safe" -eq 1 ]]; then
+  [[ "$dry" -eq 1 ]] && echo "  $ bun install --frozen-lockfile    (skipped in a dry run)"
+  exec bun setup.ts "$@"
+fi
 bun install --frozen-lockfile >/dev/null
 exec bun setup.ts "$@"
