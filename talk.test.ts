@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { clipSeconds, synthesize, wavClip } from "./talk.ts";
 import { wavFile } from "./ptt.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -67,7 +70,7 @@ test("the speaker survives a pause between sentences (sox once took the pause as
   const s = speaker();
   const silent = (sec: number) => ({ rate: 24000, channels: 1, pcm: new Uint8Array(Math.round(24000 * 2 * sec)) });
   // Only players this test process started, so another sox on the machine cannot change the count.
-  const players = () => Bun.spawnSync(["pgrep", "-P", String(process.pid), "-f", "^play -q -t raw"]).stdout.toString().trim().split("\n").filter(Boolean);
+  const players = () => Bun.spawnSync(["pgrep", "-P", String(process.pid), "-f", "^play -q --buffer"]).stdout.toString().trim().split("\n").filter(Boolean);
   try {
     expect(await s.play(silent(0.2))).toBe(true);
     const first = players();
@@ -77,4 +80,23 @@ test("the speaker survives a pause between sentences (sox once took the pause as
     expect(await s.play(silent(0.2))).toBe(true);
     expect(players()).toEqual(first);                                // the same player played the next sentence
   } finally { s.stop(); }
+}, 10_000);
+
+test("sox plays a clip to its last sample: nothing is held back waiting for a block to fill", async () => {
+  const { playArgs, TAIL_PAD } = await import("./talk.ts");
+  const { open } = await import("node:fs/promises");
+  const dir = mkdtempSync(join(tmpdir(), "at-tail-")), fifo = join(dir, "t.fifo");
+  Bun.spawnSync(["mkfifo", fifo]);
+  // The player's own arguments, with sox writing raw audio to a pipe instead of the speakers, so it can be counted.
+  const p = Bun.spawn(["sox", ...playArgs({ rate: 24000, channels: 1 }, fifo).slice(1), "-t", "raw", "-"], { stdout: "pipe", stderr: "ignore" });
+  try {
+    const fh = await open(fifo, "w");
+    let out = 0;
+    void (async () => { for await (const c of p.stdout) out += c.length; })();
+    const clip = new Uint8Array(62_400).fill(1);                     // 1.3 s, not a multiple of any block size
+    await fh.write(new Uint8Array([...clip, ...new Uint8Array(TAIL_PAD)]));
+    await Bun.sleep(600);
+    expect(out).toBeGreaterThanOrEqual(clip.length);                 // every sample of the clip itself came out
+    await fh.close();
+  } finally { p.kill(); rmSync(dir, { recursive: true, force: true }); }
 }, 10_000);
