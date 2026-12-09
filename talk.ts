@@ -43,7 +43,8 @@ async function servedModel(base: string): Promise<string | null> {
 
 /** The ears model, as the ears server reports it; the local Hugging Face snapshot only when it reports none loaded. */
 export async function earsModel(): Promise<string> {
-  return (await servedModel(EARS)) ?? earsSnapshot();
+  // A listing that fails or is not JSON (an older server, a proxy page) falls back to the snapshot too.
+  return (await servedModel(EARS).catch(() => null)) ?? earsSnapshot();
 }
 
 function earsSnapshot(): string {
