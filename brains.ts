@@ -266,6 +266,7 @@ const claude: Brain = {
       while (!finished) {
         const next = await live.lines.next().catch(() => ({ done: true as const, value: undefined }));
         if (next.done) break;                                       // the process ended: stopped, killed, or crashed
+        if (signal.aborted) break;                                  // a stop wins over output already buffered
         for (const ev of claudeEvents(next.value, id => remember(key, id))) {
           if (ev.type === "done") finished = true;
           yield ev;
