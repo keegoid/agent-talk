@@ -82,7 +82,7 @@ Then talk: `bun talk.ts` at the Mac, or `bun phone.ts` for your phone.
 
    With less memory, serve a smaller Qwen. Keep it running with a LaunchAgent once you are happy with it.
 
-4. **Persona.** Run `bun setup.ts --persona-only`: name your agent, pick a voice and a personality (it can play each one introducing itself), and it writes `~/.agent-talk/persona.json`. Without it you get the `companion` personality under the name "Assistant".
+4. **Persona.** Run `bun setup.ts --persona-only`: name your agent, pick a voice and a personality (it can play each one introducing itself), and it writes `~/.agent-talk/persona.json`. Without it you get the `blackmarket` personality under the name "Assistant".
 
 5. **Check, then talk.**
 
@@ -105,8 +105,8 @@ Four personalities ship in `personalities/`. Name one in `"personality"`:
 
 | Personality | What it is like |
 |---|---|
-| `companion` (default) | Dry, warm, opinionated, good company |
-| `blackmarket` | Battered black-market tech, proud of its dents, swears for punch |
+| `blackmarket` (default) | Battered black-market tech, proud of its dents, swears for punch |
+| `companion` | Dry, warm, opinionated, good company |
 | `guide` | Calm, patient teacher; clear explanations, no swearing |
 | `unfiltered` | Adults only: no filter, dark humor, explicit content when you want it. Needs `"adult": true` |
 
@@ -117,7 +117,7 @@ agent-talk already tells the brain the conversation is spoken, lets you set the 
   "name": "Ada",
   "user": "Sam",
   "voice": "fig_warm_deadpan",
-  "personality": "companion",
+  "personality": "blackmarket",
   "catchphrase": "Ada here.",
   "codeDirs": ["~/code"],
   "workNotes": "Speech-to-text writes my project 'Quill' as 'quil', and 'agent talk' means this repo."

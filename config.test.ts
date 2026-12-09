@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ADULT_PRESETS, PRESETS, personalityText, presetText } from "./config.ts";
+import { ADULT_PRESETS, DEFAULT_PRESET, PRESETS, personalityText, presetText } from "./config.ts";
 import { DESCRIPTIONS, plistXml } from "./setup.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +8,8 @@ import { join } from "node:path";
 const ada = { name: "Ada", user: "Sam", adult: false };
 
 test("the shipped personalities: the default first, each described in the picker, placeholders filled in", () => {
-  expect(PRESETS[0]).toBe("companion");
+  expect(DEFAULT_PRESET).toBe("blackmarket");
+  expect(PRESETS[0]).toBe(DEFAULT_PRESET);
   expect(PRESETS).toEqual(expect.arrayContaining(["companion", "blackmarket", "guide", "unfiltered"]));
   for (const p of PRESETS) {
     expect(DESCRIPTIONS[p]).toBeTruthy();
