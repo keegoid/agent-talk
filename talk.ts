@@ -189,7 +189,8 @@ export const TAIL_PAD = 2 * SOX_BUFFER;
 export const playArgs = (c: { rate: number; channels: number }, src: string) =>
   ["play", "-q", "--buffer", String(SOX_BUFFER), "-t", "raw", "-r", String(c.rate), "-e", "signed-integer", "-b", "16", "-c", String(c.channels), src];
 
-export function speaker() {
+/** `argsFor` builds the player command; tests swap in one that writes to a file instead of the speakers. */
+export function speaker(argsFor: (c: Clip, src: string) => string[] = playArgs) {
   type Player = { proc: Bun.Subprocess<"ignore", "ignore", "pipe">; fifo: string; out: Promise<FileHandle>; writes: Promise<unknown>; opened: boolean };
   let p: Player | null = null, format = "", endsAt = 0;
   const waiting = new Set<(played: boolean) => void>();
@@ -207,7 +208,7 @@ export function speaker() {
     if (Bun.spawnSync(["mkfifo", "-m", "600", fifo]).exitCode !== 0) throw new Error(`speaker: mkfifo ${fifo} failed`);
     let proc: Player["proc"];
     try {
-      proc = Bun.spawn(playArgs(c, fifo),
+      proc = Bun.spawn(argsFor(c, fifo),
         { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
     } catch (e) { rmSync(fifo, { force: true }); throw e; }           // sox never started: nothing will open the FIFO
     const pl: Player = { proc, fifo, out: open(fifo, "w"), writes: Promise.resolve(), opened: false };
@@ -239,7 +240,9 @@ export function speaker() {
       const written = pl.writes.then(async () => {
         const fh = await pl.out;
         if (p !== pl) return false;                                     // stopped meanwhile: never touch the next player's schedule
-        const pcm = new Uint8Array(c.pcm.length + TAIL_PAD);         // the pad pushes the clip's last block through
+        // The pad pushes the clip's last block through; whole frames only, so the next clip stays aligned.
+        const frame = 2 * c.channels, pad = Math.ceil(TAIL_PAD / frame) * frame;
+        const pcm = new Uint8Array(c.pcm.length + pad);
         pcm.set(c.pcm);
         clipEnd = endsAt = Math.max(performance.now(), endsAt) + (pcm.length / (2 * c.channels * c.rate)) * 1000;
         for (let off = 0; off < pcm.length;) off += (await fh.write(pcm, off)).bytesWritten;
