@@ -61,6 +61,13 @@ You are talking out loud with ${PERSONA.user}, face to face. This is a spoken co
 - Plain speech only: no markdown, lists, emoji, code, or stage directions.
 - No identity line and no closer line here; just talk.`;
 
+/**
+ * Rides on the newest turn of each Talk request (never stored in the history). The same words in the system prompt
+ * did nothing against a personality that brings things up unprompted: replaying one phone chat 3 times, 6 to 8 of 21
+ * replies still ended fishing for a topic. Next to the turn, 0 of 21 did.
+ */
+const PACING = `[Reply to what ${PERSONA.user} just said and end on a statement. No question at the end unless he invites one or you genuinely want to know something; never fish for a topic, a task, or what is really on his mind.]`;
+
 export async function brainModel(): Promise<string> {
   const id = await servedModel(BRAIN);
   if (!id) throw new Error(`the brain at ${BRAIN} lists no model`);
@@ -242,14 +249,17 @@ export async function* deltas(body: ReadableStream<Uint8Array>): AsyncGenerator<
 
 export type Turn = { role: "user" | "assistant"; content: string };
 
-/** One streamed reply from the local Qwen, given the last 20 turns. */
+/** One streamed reply from the local Qwen, given the last 20 turns; the pacing note rides on the newest one. */
 export async function qwenStream(model: string, system: string, history: Turn[], signal?: AbortSignal): Promise<AsyncGenerator<string>> {
+  const recent = history.slice(-20);
+  const last = recent.at(-1);
+  const turns = last?.role === "user" ? [...recent.slice(0, -1), { role: "user", content: `${last.content}\n\n${PACING}` }] : recent;
   const r = await fetch(`${BRAIN}/v1/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       model, stream: true, temperature: 0.8, max_tokens: 400,
-      messages: [{ role: "system", content: system }, ...history.slice(-20)],
+      messages: [{ role: "system", content: system }, ...turns],
     }),
     signal,
   });

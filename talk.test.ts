@@ -43,3 +43,21 @@ test("wavClip reads PCM from the chunks, not a fixed header, and knows its lengt
   const cut = wavFile(pcm, 24000); new DataView(cut.buffer).setUint32(16, 8, true);        // fmt chunk too short to hold its fields
   expect(() => wavClip(cut)).toThrow(/cut short/);
 });
+
+test("the Talk pacing note rides on the newest user turn only, and never enters the stored history", async () => {
+  const { qwenStream } = await import("./talk.ts");
+  let sent: any;
+  globalThis.fetch = (async (_u: string, init: RequestInit) => {
+    sent = JSON.parse(String(init.body));
+    return new Response("data: [DONE]\n\n");
+  }) as typeof fetch;
+  const history = [{ role: "user" as const, content: "Hi." }, { role: "assistant" as const, content: "Hey." }, { role: "user" as const, content: "Just testing." }];
+  const before = JSON.stringify(history);
+  for await (const _ of await qwenStream("m", "sys", history)) { /* drain */ }
+  expect(JSON.stringify(history)).toBe(before);                                         // stored history untouched
+  expect(sent.messages[0]).toEqual({ role: "system", content: "sys" });
+  expect(sent.messages.at(-1).content).toStartWith("Just testing.\n\n[Reply to what");   // note on the newest turn
+  expect(sent.messages.slice(1, -1)).toEqual(history.slice(0, -1));                     // earlier turns sent as they are
+  await (async () => { for await (const _ of await qwenStream("m", "sys", history.slice(0, 2))) { /* drain */ } })();
+  expect(sent.messages.at(-1)).toEqual({ role: "assistant", content: "Hey." });          // no user turn last: no note
+});
