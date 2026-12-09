@@ -224,19 +224,25 @@ export function speaker() {
       const pl = p;
       // Writes go in order, each to the last byte (a write may take only part); a failed one (the player died) ends
       // this player and releases its waits. A clip counts as played only once all of it reached the player.
+      // The clip's end is set when its write begins (after the clips before it), so a late write moves it later too.
+      let clipEnd = 0;
       const written = pl.writes.then(async () => {
         const fh = await pl.out;
+        clipEnd = endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
         for (let off = 0; off < c.pcm.length;) off += (await fh.write(c.pcm, off)).bytesWritten;
         return true;
       }).catch(() => { if (p === pl) stop(); return false; });
       pl.writes = written;
-      endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
       return new Promise<boolean>(resolve => {
+        let t: ReturnType<typeof setTimeout> | undefined;
         const finish = (played: boolean) => { clearTimeout(t); waiting.delete(finish); signal?.removeEventListener("abort", onAbort); resolve(played); };
         const onAbort = () => finish(false);
-        const t = setTimeout(() => void written.then(finish), endsAt - performance.now());
         waiting.add(finish);
         signal?.addEventListener("abort", onAbort, { once: true });
+        void written.then(ok => {
+          if (!waiting.has(finish)) return;                               // already stopped or aborted
+          if (!ok) finish(false); else t = setTimeout(() => finish(true), Math.max(0, clipEnd - performance.now()));
+        });
       });
     },
     stop,

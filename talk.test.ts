@@ -66,7 +66,8 @@ test("the speaker survives a pause between sentences (sox once took the pause as
   const { speaker } = await import("./talk.ts");
   const s = speaker();
   const silent = (sec: number) => ({ rate: 24000, channels: 1, pcm: new Uint8Array(Math.round(24000 * 2 * sec)) });
-  const players = () => Bun.spawnSync(["pgrep", "-f", "^play -q -t raw"]).stdout.toString().trim().split("\n").filter(Boolean);
+  // Only players this test process started, so another sox on the machine cannot change the count.
+  const players = () => Bun.spawnSync(["pgrep", "-P", String(process.pid), "-f", "^play -q -t raw"]).stdout.toString().trim().split("\n").filter(Boolean);
   try {
     expect(await s.play(silent(0.2))).toBe(true);
     const first = players();
