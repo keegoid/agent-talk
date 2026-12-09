@@ -257,7 +257,8 @@ const claude: Brain = {
     const live = s;
     live.busy = true;
     clearTimeout(live.idle);
-    const stopTurn = () => live.end();
+    let cut = false;                                                 // stopped or timed out: no later output counts
+    const stopTurn = () => { cut = true; live.end(); };
     signal.addEventListener("abort", stopTurn, { once: true });
     const limit = setTimeout(stopTurn, TURN_LIMIT_MS);
     let finished = false;
@@ -266,7 +267,7 @@ const claude: Brain = {
       while (!finished) {
         const next = await live.lines.next().catch(() => ({ done: true as const, value: undefined }));
         if (next.done) break;                                       // the process ended: stopped, killed, or crashed
-        if (signal.aborted) break;                                  // a stop wins over output already buffered
+        if (cut) break;                                             // a stop or the time limit wins over buffered output
         for (const ev of claudeEvents(next.value, id => remember(key, id))) {
           if (ev.type === "done") finished = true;
           yield ev;
