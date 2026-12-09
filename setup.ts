@@ -7,9 +7,9 @@
  *
  * Other fields already in persona.json (codeDirs, workNotes, catchphrase) are kept.
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { ADULT_PRESETS, PRESETS, STATE_DIR, presetText } from "./config.ts";
 
 const BRAIN = process.env.AGENT_TALK_BRAIN ?? "http://127.0.0.1:8000";
@@ -94,21 +94,20 @@ if (import.meta.main) {
 
   const persona = { ...old, name, user, voice, personality, ...(adult ? { adult: true } : {}) };
   mkdirSync(dirname(FILE), { recursive: true, mode: 0o700 });
-  // Written whole to a new owner-only file, then renamed into place: an interruption never leaves half a persona.
-  // A symlinked persona.json is updated where it points; the temp file is created fresh ("wx"), never through a link.
-  const isLink = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
-  // Each hop is resolved against the real folder it sits in (so ".." after a linked folder lands right), and the
-  // chain is followed to its end even when the final target does not exist yet.
-  const real = (p: string) => { try { return join(realpathSync(dirname(p)), basename(p)); } catch { return p; } };
-  let target = real(FILE);
-  for (let hops = 0; isLink(target); hops++) {
-    if (hops >= 40) { console.error(`${FILE}: too many symbolic links`); process.exit(1); }
-    target = real(resolve(dirname(target), readlinkSync(target)));
+  const json = JSON.stringify(persona, null, 2) + "\n";
+  const isLink = (() => { try { return lstatSync(FILE).isSymbolicLink(); } catch { return false; } })();
+  if (isLink) {
+    // A symlinked persona.json is written through the link, so the operating system follows the whole chain
+    // exactly as every other reader of it does; no path is worked out by hand.
+    writeFileSync(FILE, json, { mode: 0o600 });
+  } else {
+    // A plain file is written whole to a fresh owner-only file ("wx": never through a planted link), then renamed
+    // into place, so an interruption never leaves half a persona.
+    mkdirSync(dirname(FILE), { recursive: true, mode: 0o700 });
+    const tmp = `${FILE}.${crypto.randomUUID()}.tmp`;
+    writeFileSync(tmp, json, { mode: 0o600, flag: "wx" });
+    renameSync(tmp, FILE);
   }
-  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-  const tmp = `${target}.${crypto.randomUUID()}.tmp`;
-  writeFileSync(tmp, JSON.stringify(persona, null, 2) + "\n", { mode: 0o600, flag: "wx" });
-  renameSync(tmp, target);
   console.log(`\nSaved: ${name}, talking with ${user}, voice ${voice}, personality ${typeof personality === "string" ? personality : "your own (kept)"}.`);
   console.log("Start talking with: bun talk.ts   (or bun phone.ts for your phone)");
 }
