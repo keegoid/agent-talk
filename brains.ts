@@ -282,7 +282,7 @@ const claude: Brain = {
       clearTimeout(limit);
       signal.removeEventListener("abort", stopTurn);
       // Only a turn that ended cleanly leaves the process for the next one; anything else could leave its output behind.
-      if (finished && live.proc.exitCode === null) live.idle = setTimeout(() => live.end(), CLAUDE_IDLE_MS);
+      if (finished && !cut && live.proc.exitCode === null) live.idle = setTimeout(() => live.end(), CLAUDE_IDLE_MS);
       else live.end();
     }
   },
