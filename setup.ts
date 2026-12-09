@@ -7,9 +7,9 @@
  *
  * Other fields already in persona.json (codeDirs, workNotes, catchphrase) are kept.
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { ADULT_PRESETS, PRESETS, STATE_DIR, presetText } from "./config.ts";
 
 const BRAIN = process.env.AGENT_TALK_BRAIN ?? "http://127.0.0.1:8000";
@@ -66,6 +66,9 @@ if (import.meta.main) {
     const pick = ask("Voice (number or name)", voice);
     voice = have[Number(pick) - 1] ?? pick;
   } else if (!have.length) console.log(`\n(agent-voice is not answering, so the voice stays "${voice}"; change it in persona.json later.)`);
+  if (have.length && !have.includes(voice)) {
+    console.error(`"${voice}" is not an agent-voice voice (it has: ${have.join(", ")}).`); process.exit(1);
+  }
 
   console.log(`\nPersonalities:\n${PRESETS.map((p, i) => `  ${i + 1}. ${p.padEnd(12)} ${DESCRIPTIONS[p] ?? ""}`).join("\n")}`);
   let adult = flag("adult") || old.adult === true;
@@ -94,10 +97,13 @@ if (import.meta.main) {
   // Written whole to a new owner-only file, then renamed into place: an interruption never leaves half a persona.
   // A symlinked persona.json is updated where it points; the temp file is created fresh ("wx"), never through a link.
   const isLink = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
-  let target = FILE;                                   // follow the whole chain, even to a target that does not exist yet
+  // Each hop is resolved against the real folder it sits in (so ".." after a linked folder lands right), and the
+  // chain is followed to its end even when the final target does not exist yet.
+  const real = (p: string) => { try { return join(realpathSync(dirname(p)), basename(p)); } catch { return p; } };
+  let target = real(FILE);
   for (let hops = 0; isLink(target); hops++) {
     if (hops >= 40) { console.error(`${FILE}: too many symbolic links`); process.exit(1); }
-    target = resolve(dirname(target), readlinkSync(target));
+    target = real(resolve(dirname(target), readlinkSync(target)));
   }
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
   const tmp = `${target}.${crypto.randomUUID()}.tmp`;
