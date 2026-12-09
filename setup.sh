@@ -25,11 +25,14 @@ if ! command -v bun >/dev/null 2>&1; then
     exit 1
   fi
   read -r -p "Bun is not installed. Install it with Homebrew now? [Y/n] " answer
-  [[ "${answer:-y}" =~ ^[Yy] ]] || { echo "Install Bun (https://bun.sh), then run ./setup.sh again." >&2; exit 1; }
+  case "${answer:-y}" in y|Y|yes|Yes|YES) ;; *) echo "Install Bun (https://bun.sh), then run ./setup.sh again." >&2; exit 1 ;; esac
   brew install oven-sh/bun/bun
 fi
 
 # Nothing is installed under --check, --dry-run or --yes, project dependencies included (setup.ts needs none).
-for a in "$@"; do [[ "$a" == "--check" || "$a" == "--dry-run" || "$a" == "--yes" ]] && exec bun setup.ts "$@"; done
+for a in "$@"; do
+  [[ "$a" == "--dry-run" ]] && echo "  $ bun install --frozen-lockfile    (skipped in a dry run)"
+  [[ "$a" == "--check" || "$a" == "--dry-run" || "$a" == "--yes" ]] && exec bun setup.ts "$@"
+done
 bun install --frozen-lockfile >/dev/null
 exec bun setup.ts "$@"

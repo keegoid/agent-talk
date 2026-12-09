@@ -17,9 +17,11 @@ import { homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { ADULT_PRESETS, PRESETS, STATE_DIR, presetText } from "./config.ts";
 
-const BRAIN = process.env.AGENT_TALK_BRAIN ?? "http://127.0.0.1:8000";
-const MOUTH = process.env.AGENT_TALK_MOUTH ?? "http://127.0.0.1:8880";
-const EARS = process.env.AGENT_TALK_EARS ?? "http://127.0.0.1:8890";
+// Without a trailing slash, so "${BRAIN}/v1/models" is always one slash.
+const base = (v: string | undefined, d: string) => (v ?? d).replace(/\/+$/, "");
+const BRAIN = base(process.env.AGENT_TALK_BRAIN, "http://127.0.0.1:8000");
+const MOUTH = base(process.env.AGENT_TALK_MOUTH, "http://127.0.0.1:8880");
+const EARS = base(process.env.AGENT_TALK_EARS, "http://127.0.0.1:8890");
 const FILE = process.env.AGENT_TALK_PERSONA ?? join(STATE_DIR, "persona.json");
 const HERE = import.meta.dir;
 const HOME = homedir();
