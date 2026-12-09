@@ -207,11 +207,12 @@ function cliAgent(o: {
  * A waiting process keeps the program alive, so a script that is done calls process.exit(), whose handler ends them all.
  */
 type LiveClaude = { proc: Bun.Subprocess<"pipe", "pipe", "pipe">; lines: AsyncGenerator<string>; instructions: string;
-  errTail: () => string; idle?: ReturnType<typeof setTimeout>; end(): void };
+  errTail: () => string; idle?: ReturnType<typeof setTimeout>; busy: boolean; end(force?: boolean): void };
 const liveClaude = new Map<string, LiveClaude>();
 const MAX_LIVE_CLAUDE = 2;                                         // each process holds a few hundred MB
 const CLAUDE_IDLE_MS = Number(process.env.AGENT_TALK_CLAUDE_IDLE_MS ?? 10 * 60_000);
-process.on("exit", () => { for (const s of liveClaude.values()) s.end(); });
+// At exit no timer runs, so a later SIGKILL would never come: kill outright.
+process.on("exit", () => { for (const s of [...liveClaude.values()]) s.end(true); });
 
 function startClaude(key: string, instructions: string): LiveClaude {
   const proc = Bun.spawn(claudeArgs(instructions, threads.get(key)), { cwd: AGENT_CWD, env: agentEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
@@ -220,11 +221,11 @@ function startClaude(key: string, instructions: string): LiveClaude {
   const reader = proc.stdout.pipeThrough(new TextDecoderStream()).getReader();
   let hard: ReturnType<typeof setTimeout> | undefined;
   const s: LiveClaude = {
-    proc, lines: readLines(reader), instructions, errTail: () => tail,
-    end() {
+    proc, lines: readLines(reader), instructions, errTail: () => tail, busy: false,
+    end(force = false) {
       if (liveClaude.get(key) === s) liveClaude.delete(key);
       clearTimeout(s.idle);
-      try { proc.kill("SIGTERM"); } catch { /* gone */ }
+      try { proc.kill(force ? "SIGKILL" : "SIGTERM"); } catch { /* gone */ }
       hard ??= setTimeout(() => { try { proc.kill("SIGKILL"); } catch { /* gone */ } }, 3000);
       void proc.exited.then(() => clearTimeout(hard));
       reader.cancel().catch(() => {});
@@ -240,16 +241,21 @@ const claude: Brain = {
     if (signal.aborted) { yield { type: "done", text: "", stopped: true }; return; }
     const key = `claude:${session}`;
     let s = liveClaude.get(key);
+    // One turn at a time per conversation: a second one would read the first one's events. Callers never overlap.
+    if (s?.busy) { console.error("claude: a turn is already running in this conversation"); yield { type: "done", text: "", failed: true }; return; }
     if (s && (s.proc.exitCode !== null || s.instructions !== instructions)) { s.end(); s = undefined; }
     if (!s) {
-      while (liveClaude.size >= MAX_LIVE_CLAUDE) liveClaude.values().next().value!.end();   // oldest first
+      // Make room by ending the oldest idle process; a busy one is never cut off, so the cap can be passed briefly.
+      for (const other of liveClaude.values()) { if (liveClaude.size < MAX_LIVE_CLAUDE) break; if (!other.busy) other.end(); }
       s = startClaude(key, instructions);
       liveClaude.set(key, s);
     }
     const live = s;
+    live.busy = true;
     clearTimeout(live.idle);
-    signal.addEventListener("abort", live.end, { once: true });
-    const limit = setTimeout(live.end, TURN_LIMIT_MS);
+    const stopTurn = () => live.end();
+    signal.addEventListener("abort", stopTurn, { once: true });
+    const limit = setTimeout(stopTurn, TURN_LIMIT_MS);
     let finished = false;
     try {
       try { live.proc.stdin.write(claudeUserLine(prompt)); live.proc.stdin.flush(); } catch { /* a dead process: reported below */ }
@@ -266,10 +272,11 @@ const claude: Brain = {
         yield { type: "done", text: "", failed: !signal.aborted, stopped: signal.aborted };
       }
     } finally {
+      live.busy = false;
       clearTimeout(limit);
-      signal.removeEventListener("abort", live.end);
+      signal.removeEventListener("abort", stopTurn);
       // Only a turn that ended cleanly leaves the process for the next one; anything else could leave its output behind.
-      if (finished && live.proc.exitCode === null) live.idle = setTimeout(live.end, CLAUDE_IDLE_MS);
+      if (finished && live.proc.exitCode === null) live.idle = setTimeout(() => live.end(), CLAUDE_IDLE_MS);
       else live.end();
     }
   },
