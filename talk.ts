@@ -197,11 +197,11 @@ export function forSpeech(text: string): string {
  * dropped. 🗣️ marks what is meant to be heard, so its text is spoken without the marker or its "Name:" label.
  */
 /**
- * Drops the 🗣️ marker and the speaker label after it ("🗣️ Ada: Done." → " Done."), keeping the words. A label
- * holds no sentence punctuation, so a label still streaming in is never cut and spoken before its colon arrives.
+ * Drops the 🗣️ marker that opens a line and the speaker label after it ("🗣️ Ada: Done." → "Done."), keeping
+ * the words; an inline 🗣️ keeps everything after it (forSpeech drops the emoji). A label holds no sentence punctuation, so a label still streaming in is never cut and spoken before its colon arrives.
  */
 export function unmarkSpoken(text: string): string {
-  return text.replace(/🗣️?\s*(?:\p{L}[\p{L}\p{N} '-]{0,40}:\s)?/gu, " ");
+  return text.replace(/(^|\n)[ \t]*🗣️?[ \t]*(?:\p{L}[\p{L}\p{N} '-]{0,40}:\s)?/gu, "$1");
 }
 
 export function speechFilter() {

@@ -69,9 +69,16 @@ test("a 🗣️ label split across deltas is dropped whole, never half spoken", 
   const { speechFilter } = require("./talk.ts");
   const f = speechFilter();
   const said: string[] = [];
-  for (const d of ["Seventeen files in that repo. ", "🗣️ Ada on", " Codex: Mostly noise, ", "nothing to fix. "]) said.push(...f.push(d));
+  for (const d of ["Seventeen files in that repo. ", "\n🗣️ Ada on", " Codex: Mostly noise, ", "nothing to fix. "]) said.push(...f.push(d));
   said.push(...f.flush());
   expect(said).toEqual(["Seventeen files in that repo.", "Mostly noise, nothing to fix."]);
+});
+
+test("an inline 🗣️ keeps the words after it", () => {
+  const { speechFilter } = require("./talk.ts");
+  const f = speechFilter();
+  const said = [...f.push("Read 🗣️ Chapter 2: Getting Started. "), ...f.flush()];
+  expect(said.map(s => s.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, ""))).toEqual(["Read Chapter 2: Getting Started."]);
 });
 
 test("the speech queue sends the first sentence alone, then batches the rest, keeping cues in order", async () => {
