@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentEnv, claudeArgs, claudeEvents, codexArgs, codexEvents, isBrain } from "./brains.ts";
+import { BRAINS, agentEnv, claudeArgs, claudeEvents, codexArgs, codexEvents, hermesEvents, isBrain } from "./brains.ts";
 import { codeDirsProblem } from "./config.ts";
 
 describe("brain argv", () => {
@@ -90,5 +90,34 @@ describe("stream parsing", () => {
     expect(ids).toEqual(["01a253a8-05cd-7941-a9ed-d57dd89e1608"]);
     expect(evs.map(e => e.type)).toEqual(["delta", "tool", "delta", "done"]);
     expect(evs[1]).toEqual({ type: "tool", tool: "shell", preview: "/bin/bash -lc pwd" });
+  });
+});
+
+describe("brain adapters", () => {
+  test("every brain has the same shape, so callers never branch on its name", () => {
+    for (const b of Object.values(BRAINS)) {
+      expect(typeof b.label).toBe("string");
+      expect(typeof b.offline).toBe("boolean");
+      expect(typeof b.missing).toBe("function");
+      expect(typeof b.run).toBe("function");
+    }
+    // The phone page gets only the labels: JSON drops the functions.
+    expect(JSON.parse(JSON.stringify(BRAINS)).hermes).toEqual({ label: BRAINS.hermes.label, offline: true });
+  });
+
+  test("Hermes run events map to brain events, and an approval answers allow-once or deny for its own prompt", async () => {
+    const asked: unknown[] = [];
+    const answer = (id: string, gen: number) => async (choice: string) => { asked.push([id, gen, choice]); return true; };
+    expect(hermesEvents({ event: "message.delta", delta: "Hi. " }, answer)).toEqual([{ type: "delta", text: "Hi. " }]);
+    expect(hermesEvents({ event: "tool.started", tool: "terminal", preview: "ls" }, answer)).toEqual([{ type: "tool", tool: "terminal", preview: "ls" }]);
+    const [ap] = hermesEvents({ event: "approval.request", command: "rm x", description: "delete", prompt_id: "p1", execution_generation: 3 }, answer);
+    expect(ap).toMatchObject({ type: "approval", command: "rm x", description: "delete" });
+    if (ap?.type !== "approval") throw new Error("no approval");
+    expect(await ap.answer("deny")).toBe(true);
+    expect(asked).toEqual([["p1", 3, "deny"]]);
+    expect(hermesEvents({ event: "approval.settled" }, answer)).toEqual([{ type: "approval.settled" }]);
+    expect(hermesEvents({ event: "run.completed", output: "Done." }, answer)).toEqual([{ type: "done", text: "Done." }]);
+    expect(hermesEvents({ event: "run.cancelled" }, answer)).toEqual([{ type: "done", text: "", stopped: true }]);
+    expect(hermesEvents({ event: "something.new" }, answer)).toEqual([]);
   });
 });

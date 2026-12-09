@@ -11,8 +11,8 @@
  *   bun talk.ts                  talk: hold space while you speak, let go to send (space again cuts the reply off);
  *                                Ctrl-C to stop
  *   bun talk.ts --selftest       one synthesized turn, no mic, with timings
- *   bun talk.ts --brain claude   think with Claude Code (Opus) or codex (GPT Sol) instead of the local Qwen;
- *                                ears and mouth stay local, the words go to that cloud agent
+ *   bun talk.ts --brain claude   think with an agent that has tools instead of the plain local Qwen: hermes (offline),
+ *                                claude (Opus) or codex (GPT Sol); ears and mouth stay local, a cloud brain gets the words
  *
  * The brain streams; each finished sentence goes to the mouth at once and plays in order,
  * so the agent starts talking before the reply is fully written.
@@ -20,7 +20,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { brainMissing, readLines, runAgent } from "./brains.ts";
+import { BRAINS, isBrain, readLines, type BrainId } from "./brains.ts";
 import { HOME, PERSONA, personalityText } from "./config.ts";
 import { openKeys, openMic, peak, saveWav } from "./ptt.ts";
 
@@ -231,18 +231,26 @@ export function speechFilter() {
 
 const history: Turn[] = [];
 
-/** --brain claude|codex: a cloud agent thinks; anything else is the local Qwen. */
-const ARG_BRAIN = process.argv.includes("--brain") ? process.argv[process.argv.indexOf("--brain") + 1] : "qwen";
-export const MAC_BRAIN: "qwen" | "claude" | "codex" = ARG_BRAIN === "claude" || ARG_BRAIN === "codex" ? ARG_BRAIN : "qwen";
+/** --brain hermes|claude|codex: an agent with tools thinks; without it, the plain local Qwen. */
+const ARG_BRAIN = process.argv.includes("--brain") ? process.argv[process.argv.indexOf("--brain") + 1] : undefined;
+const MAC_BRAIN: BrainId | null = isBrain(ARG_BRAIN) ? ARG_BRAIN : null;
 const MAC_SESSION = crypto.randomUUID();
 const SPOKEN_RULES = `This conversation is spoken out loud with ${PERSONA.user} at this Mac. Answer in one to three short, plain spoken sentences: no markdown, lists, code, emoji, identity line, or closer line. Check anything about this Mac with a tool before answering.`;
 
-/** Text deltas from a cloud agent turn (Claude Code or Codex), tool steps printed as they start. */
-async function* agentDeltas(heard: string, signal: AbortSignal): AsyncGenerator<string> {
-  for await (const ev of runAgent(MAC_BRAIN as "claude" | "codex", heard, MAC_SESSION, SPOKEN_RULES, signal)) {
+/**
+ * Text deltas from an agent turn, tool steps printed as they start. Nobody can answer an approval at the Mac,
+ * so a tool that needs one is denied, the same way Claude Code refuses a tool it would ask about.
+ */
+async function* agentDeltas(brain: BrainId, heard: string, signal: AbortSignal): AsyncGenerator<string> {
+  for await (const ev of BRAINS[brain].run(heard, MAC_SESSION, SPOKEN_RULES, signal)) {
     if (ev.type === "delta") yield ev.text;
     else if (ev.type === "tool") console.log(`      ⚙ ${ev.tool}: ${ev.preview.slice(0, 120)}`);
-    else if (ev.failed) console.error(`      ${MAC_BRAIN} turn failed`);
+    else if (ev.type === "approval") {
+      const ok = await ev.answer("deny").catch(() => false);
+      console.log(ok ? `      ✖ denied (approvals need the phone): ${ev.command}`
+        : `      ⚠ could not deny ${ev.command}; the run is waiting on an approval nobody can give here, space stops it`);
+    }
+    else if (ev.type === "done" && ev.failed) console.error(`      ${brain} turn failed`);
   }
 }
 
@@ -252,7 +260,7 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
   if (!heard) return;
   history.push({ role: "user", content: heard });
 
-  const stream = MAC_BRAIN === "qwen" ? await qwenStream(brainId, SYSTEM, history, signal) : agentDeltas(heard, signal);
+  const stream = MAC_BRAIN ? agentDeltas(MAC_BRAIN, heard, signal) : await qwenStream(brainId, SYSTEM, history, signal);
 
   const speaking: Promise<{ path: string; ms: number }>[] = [];
   let tFirstToken = 0, tFirstSentence = 0, tFirstAudio = 0, ttsMs = 0, audioS = 0;
@@ -334,10 +342,11 @@ export function isIdentityLine(text: string): boolean {
 if (import.meta.main) {
   await preflight();
   const voiceNote = await checkVoice();
-  if (MAC_BRAIN !== "qwen") {
-    const why = brainMissing(MAC_BRAIN);
+  if (ARG_BRAIN !== undefined && ARG_BRAIN !== "qwen" && !MAC_BRAIN) { console.error(`--brain must be qwen or one of: ${Object.keys(BRAINS).join(", ")}`); process.exit(1); }
+  if (MAC_BRAIN) {
+    const why = BRAINS[MAC_BRAIN].missing();
     if (why) { console.error(`--brain ${MAC_BRAIN}: ${why}`); process.exit(1); }
-    console.log(`brain: ${MAC_BRAIN} (cloud; ears and mouth stay on this Mac)`);
+    console.log(`brain: ${BRAINS[MAC_BRAIN].label}${BRAINS[MAC_BRAIN].offline ? "" : " (cloud; ears and mouth stay on this Mac)"}`);
   }
   const earsId = earsModel();
   const brainId = await brainModel();
