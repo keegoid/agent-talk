@@ -15,7 +15,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
-import { ADULT_PRESETS, PRESETS, STATE_DIR, presetText } from "./config.ts";
+import { ADULT_PRESETS, DEFAULT_PRESET, PRESETS, STATE_DIR, presetText } from "./config.ts";
 
 // Without a trailing slash, so "${BRAIN}/v1/models" is always one slash.
 const base = (v: string | undefined, d: string) => (v ?? d).replace(/\/+$/, "");
@@ -28,7 +28,7 @@ const HOME = homedir();
 
 /** One line per preset, shown in the picker. Exported for tests: every preset needs one. */
 export const DESCRIPTIONS: Record<string, string> = {
-  companion: "dry, warm, opinionated, good company (the default)",
+  companion: "dry, warm, opinionated, good company",
   blackmarket: "battered black-market tech, proud of its dents, swears for punch",
   guide: "calm, patient teacher; clear explanations, no swearing",
   unfiltered: "adults only: no filter, dark humor, explicit content when you want it",
@@ -261,7 +261,7 @@ async function setupPersona(): Promise<boolean> {
     console.error(`"${voice}" is not an agent-voice voice (it has: ${have.join(", ")}).`); return false;
   }
 
-  console.log(`\nPersonalities:\n${PRESETS.map((p, i) => `  ${i + 1}. ${p.padEnd(12)} ${DESCRIPTIONS[p] ?? ""}`).join("\n")}`);
+  console.log(`\nPersonalities:\n${PRESETS.map((p, i) => `  ${i + 1}. ${p.padEnd(12)} ${DESCRIPTIONS[p] ?? ""}${p === DEFAULT_PRESET ? " (the default)" : ""}`).join("\n")}`);
   let adult = flag("adult") || old.adult === true;
   if (!flag("yes") && ask("Hear each one introduce itself first? (y/n)", "n").toLowerCase().startsWith("y")) {
     for (const p of PRESETS) {
@@ -271,7 +271,7 @@ async function setupPersona(): Promise<boolean> {
   }
   // A personality of your own (text, or a Hermes key) is kept unless you pick a shipped one.
   const custom = old.personality !== undefined && !(typeof old.personality === "string" && PRESETS.includes(old.personality));
-  const current = custom ? "keep" : typeof old.personality === "string" ? old.personality : "companion";
+  const current = custom ? "keep" : typeof old.personality === "string" ? old.personality : DEFAULT_PRESET;
   const pickP = arg("personality") ?? ask(custom ? "Personality (number or name; Enter keeps your own)" : "Personality (number or name)", current);
   const personality = pickP === "keep" && custom ? old.personality : PRESETS[Number(pickP) - 1] ?? pickP;
   if (typeof personality === "string" && !(pickP === "keep" && custom) && !PRESETS.includes(personality)) {

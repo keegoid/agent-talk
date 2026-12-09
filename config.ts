@@ -7,10 +7,10 @@
  *   "name": "Ada",                         the agent's spoken name                       (default "Assistant")
  *   "user": "Sam",                         who it is talking with                         (default "the user")
  *   "voice": "fig_warm_deadpan",           agent-voice voice                              (default "fig_warm_deadpan")
- *   "personality": "companion",            a preset from personalities/ (companion, blackmarket, guide,
+ *   "personality": "blackmarket",          a preset from personalities/ (blackmarket, companion, guide,
  *                                          unfiltered), your own text ("You are ..."), or { "hermes": "<key>" }
  *                                          to read agent.personalities.<key> from ~/.hermes/config.yaml
- *                                                                                  (default "companion")
+ *                                                                                  (default "blackmarket")
  *   "adult": true,                         required for the adults-only "unfiltered" preset
  *   "catchphrase": "Ada here.",            spoken once at startup                         (default "<name> here.")
  *   "codeDirs": ["~/code", "~/work"],      where Work-mode agents start and Codex may write (required for
@@ -37,6 +37,9 @@ export type Persona = {
   workNotes: string;
 };
 
+/** The personality a persona gets when it names none; the picker lists it first. */
+export const DEFAULT_PRESET = "blackmarket";
+
 const expand = (p: string) => (p === "~" ? HOME : p.startsWith("~/") ? join(HOME, p.slice(2)) : p);
 
 function loadPersona(file = process.env.AGENT_TALK_PERSONA ?? join(STATE_DIR, "persona.json")): Persona {
@@ -47,7 +50,7 @@ function loadPersona(file = process.env.AGENT_TALK_PERSONA ?? join(STATE_DIR, "p
     name,
     user: String(raw.user ?? "the user"),
     voice: String(raw.voice ?? "fig_warm_deadpan"),
-    personality: raw.personality ?? "companion",
+    personality: raw.personality ?? DEFAULT_PRESET,
     adult: raw.adult === true,
     catchphrase: String(raw.catchphrase ?? `${name} here.`),
     codeDirs: (Array.isArray(raw.codeDirs) ? raw.codeDirs : []).map(String).map(expand).map(d => resolve(d)),
@@ -61,7 +64,7 @@ export const PERSONA = loadPersona();
 const PRESET_DIR = join(import.meta.dir, "personalities");
 /** The default first, then the rest by name. */
 export const PRESETS = readdirSync(PRESET_DIR).filter(f => f.endsWith(".md")).map(f => f.slice(0, -3))
-  .sort((a, b) => (a === "companion" ? -1 : b === "companion" ? 1 : a.localeCompare(b)));
+  .sort((a, b) => (a === DEFAULT_PRESET ? -1 : b === DEFAULT_PRESET ? 1 : a.localeCompare(b)));
 /** Presets that are adults-only: a persona must say "adult": true to use them. */
 export const ADULT_PRESETS = new Set(["unfiltered"]);
 
