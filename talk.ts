@@ -245,7 +245,11 @@ async function* agentDeltas(brain: BrainId, heard: string, signal: AbortSignal):
   for await (const ev of BRAINS[brain].run(heard, MAC_SESSION, SPOKEN_RULES, signal)) {
     if (ev.type === "delta") yield ev.text;
     else if (ev.type === "tool") console.log(`      ⚙ ${ev.tool}: ${ev.preview.slice(0, 120)}`);
-    else if (ev.type === "approval") { console.log(`      ✖ denied (approvals need the phone): ${ev.command}`); void ev.answer("deny").catch(() => false); }
+    else if (ev.type === "approval") {
+      const ok = await ev.answer("deny").catch(() => false);
+      console.log(ok ? `      ✖ denied (approvals need the phone): ${ev.command}`
+        : `      ⚠ could not deny ${ev.command}; the run is waiting on an approval nobody can give here, space stops it`);
+    }
     else if (ev.type === "done" && ev.failed) console.error(`      ${brain} turn failed`);
   }
 }

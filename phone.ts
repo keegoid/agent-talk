@@ -262,7 +262,8 @@ function stop(): Response {
   if (!current) return new Response("nothing running", { status: 409 });
   current.abort.abort();
   console.log("      ■ stop requested from the phone");
-  return new Response("stopping");
+  // Accepted, not done: the brain confirms by ending the run, which the phone sees as the turn finishing.
+  return new Response("stop requested", { status: 202 });
 }
 
 const SECURITY_HEADERS = {
