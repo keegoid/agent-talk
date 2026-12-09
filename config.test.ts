@@ -30,3 +30,7 @@ test("a persona's personality may name a preset, or be its own text", () => {
 test("a name with replacement tokens stays literal", () => {
   expect(presetText("companion", { name: "A$&B", user: "S$'", adult: false })).toContain("You are A$&B:");
 });
+
+test("placeholders are filled in one pass, so a name containing {user} stays literal", () => {
+  expect(presetText("companion", { name: "{user}bot", user: "Sam", adult: false })).toContain("You are {user}bot:");
+});

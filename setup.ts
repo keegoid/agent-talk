@@ -7,7 +7,7 @@
  *
  * Other fields already in persona.json (codeDirs, workNotes, catchphrase) are kept.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ADULT_PRESETS, PRESETS, STATE_DIR, presetText } from "./config.ts";
@@ -24,7 +24,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   unfiltered: "adults only: no filter, dark humor, explicit content when you want it",
 };
 
-const arg = (k: string) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : undefined; };
+/** A flag's value; a flag given without one (followed by another flag, or last) counts as not given. */
+const arg = (k: string) => { const i = process.argv.indexOf(`--${k}`); const v = i > 0 ? process.argv[i + 1] : undefined; return v && !v.startsWith("--") ? v : undefined; };
 const flag = (k: string) => process.argv.includes(`--${k}`);
 const ask = (q: string, fallback = "") => (flag("yes") ? fallback : (prompt(fallback ? `${q} [${fallback}]` : q) ?? "").trim() || fallback);
 
@@ -91,9 +92,11 @@ if (import.meta.main) {
   const persona = { ...old, name, user, voice, personality, ...(adult ? { adult: true } : {}) };
   mkdirSync(dirname(FILE), { recursive: true, mode: 0o700 });
   // Written whole to a new owner-only file, then renamed into place: an interruption never leaves half a persona.
-  const tmp = `${FILE}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(persona, null, 2) + "\n", { mode: 0o600 });
-  renameSync(tmp, FILE);
+  // A symlinked persona.json is updated where it points; the temp file is created fresh ("wx"), never through a link.
+  const target = existsSync(FILE) && lstatSync(FILE).isSymbolicLink() ? realpathSync(FILE) : FILE;
+  const tmp = `${target}.${crypto.randomUUID()}.tmp`;
+  writeFileSync(tmp, JSON.stringify(persona, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+  renameSync(tmp, target);
   console.log(`\nSaved: ${name}, talking with ${user}, voice ${voice}, personality ${typeof personality === "string" ? personality : "your own (kept)"}.`);
   console.log("Start talking with: bun talk.ts   (or bun phone.ts for your phone)");
 }
