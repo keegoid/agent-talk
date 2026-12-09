@@ -105,12 +105,14 @@ export function wavClip(bytes: Uint8Array): Clip {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (o: number) => String.fromCharCode(...bytes.subarray(o, o + 4));
   if (bytes.length < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("not a WAV file");
-  let rate = 0, channels = 0, bits = 0;
+  let rate = 0, channels = 0, bits = 0, encoding = 0;
   for (let o = 12; o + 8 <= bytes.length;) {
     const id = tag(o), n = v.getUint32(o + 4, true);
-    if (id === "fmt ") { channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); bits = v.getUint16(o + 22, true); }
+    if (id === "fmt ") { encoding = v.getUint16(o + 8, true); channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); bits = v.getUint16(o + 22, true); }
     if (id === "data") {
-      if (bits !== 16 || !rate || !channels) throw new Error(`unsupported WAV: ${bits}-bit, ${rate} Hz, ${channels} ch`);
+      // 1 is plain PCM; 0xFFFE (extensible) carries 16-bit PCM from many writers. Anything else is compressed.
+      if ((encoding !== 1 && encoding !== 0xfffe) || bits !== 16 || !rate || !channels)
+        throw new Error(`unsupported WAV: format ${encoding}, ${bits}-bit, ${rate} Hz, ${channels} ch`);
       return { rate, channels, pcm: bytes.subarray(o + 8, Math.min(bytes.length, o + 8 + n)) };
     }
     o += 8 + n + (n & 1);
@@ -122,27 +124,39 @@ export const clipSeconds = (c: Clip) => c.pcm.length / (2 * c.channels * c.rate)
 /**
  * One sox player that stays open: each clip's PCM goes straight onto its stdin, so sentences play back to back
  * with no per-clip start-up (afplay spent about 0.8 s of silence per clip). play() resolves when the clip should
- * have finished; stop() cuts the sound at once, and the next play() opens a fresh player.
+ * have finished, or at once if stop() cuts the sound or the player dies; it returns false when the clip did not
+ * play out (stopped, aborted, or sox failed). The next play() after a stop opens a fresh player.
  */
 export function speaker() {
   let p: ReturnType<typeof spawnPlayer> | null = null, format = "", endsAt = 0;
+  const waiting = new Set<(played: boolean) => void>();
+  const release = (played: boolean) => { for (const w of [...waiting]) w(played); };
   function spawnPlayer(c: Clip) {
-    return Bun.spawn(["play", "-q", "-t", "raw", "-r", String(c.rate), "-e", "signed-integer", "-b", "16", "-c", String(c.channels), "-"],
-      { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+    const proc = Bun.spawn(["play", "-q", "-t", "raw", "-r", String(c.rate), "-e", "signed-integer", "-b", "16", "-c", String(c.channels), "-"],
+      { stdin: "pipe", stdout: "ignore", stderr: "pipe" });
+    void proc.exited.then(async code => {
+      if (p !== proc) return;                                   // replaced or stopped on purpose
+      console.error(`      speaker: play exited ${code}: ${(await new Response(proc.stderr).text()).trim().slice(-300)}`);
+      p = null; endsAt = 0; release(false);
+    });
+    return proc;
   }
-  const stop = () => { try { p?.kill(); } catch { /* gone */ } p = null; endsAt = 0; };
+  const stop = () => { const old = p; p = null; endsAt = 0; try { old?.kill(); } catch { /* gone */ } release(false); };
   process.on("exit", stop);
   return {
-    async play(c: Clip, signal?: AbortSignal) {
-      if (signal?.aborted) return;
+    async play(c: Clip, signal?: AbortSignal): Promise<boolean> {
+      if (signal?.aborted) return false;
       const f = `${c.rate}/${c.channels}`;
       if (!p || p.exitCode !== null || f !== format) { stop(); p = spawnPlayer(c); format = f; }
-      p.stdin.write(c.pcm);
-      p.stdin.flush();
+      // A player that died between clips refuses the write (EPIPE); its exit handler already reported it.
+      try { p.stdin.write(c.pcm); void Promise.resolve(p.stdin.flush()).catch(() => {}); } catch { /* reported on exit */ }
       endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
-      await new Promise<void>(done => {
-        const t = setTimeout(done, endsAt - performance.now());
-        signal?.addEventListener("abort", () => { clearTimeout(t); done(); }, { once: true });
+      return new Promise<boolean>(resolve => {
+        const finish = (played: boolean) => { clearTimeout(t); waiting.delete(finish); signal?.removeEventListener("abort", onAbort); resolve(played); };
+        const onAbort = () => finish(false);
+        const t = setTimeout(() => finish(true), endsAt - performance.now());
+        waiting.add(finish);
+        signal?.addEventListener("abort", onAbort, { once: true });
       });
     },
     stop,
@@ -320,7 +334,8 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
       if (signal.aborted) return;
       let job: { path: string; ms: number };
       try { job = await speaking[i]!; } catch { continue; } // already reported by the mouth queue; keep talking
-      const clip = wavClip(readFileSync(job.path));
+      let clip: Clip;
+      try { clip = wavClip(readFileSync(job.path)); } catch (e) { console.error(`      speaker: ${e}`); continue; } // skip a bad clip, keep talking
       ttsMs += job.ms; audioS += clipSeconds(clip);
       if (!tFirstAudio) tFirstAudio = performance.now();
       await SPEAKER.play(clip, signal);

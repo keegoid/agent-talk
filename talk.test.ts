@@ -40,4 +40,6 @@ test("wavClip reads PCM from the chunks, not a fixed header, and knows its lengt
   const withList = new Uint8Array([...w.subarray(0, 36), ...list, ...w.subarray(36)]);
   expect(wavClip(withList).pcm).toEqual(pcm);
   expect(() => wavClip(new Uint8Array(8))).toThrow();
+  const float = wavFile(pcm, 24000); new DataView(float.buffer).setUint16(20, 3, true);   // format 3: IEEE float, not 16-bit PCM
+  expect(() => wavClip(float)).toThrow(/format 3/);
 });
