@@ -1,30 +1,28 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
-import { clipSeconds, synthesize, wavClip, WORK } from "./talk.ts";
+import { clipSeconds, synthesize, wavClip } from "./talk.ts";
 import { wavFile } from "./ptt.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
 test("one bad sample from the mouth is retried once, a second failure is reported", async () => {
-  mkdirSync(WORK, { recursive: true }); // another test file's cleanup may have removed it
   let calls = 0;
   globalThis.fetch = (async () => {
     calls++;
     return calls === 1 ? new Response("{\"detail\":\"suspiciously short\"}", { status: 502 }) : new Response(new Uint8Array([82, 73, 70, 70]));
   }) as typeof fetch;
-  const ok = await synthesize("Hello there.", 0);
+  const ok = await synthesize("Hello there.");
   expect(calls).toBe(2);
-  expect(ok.path).toContain("say-");
+  expect(ok.wav).toEqual(new Uint8Array([82, 73, 70, 70]));
 
   calls = 0;
   globalThis.fetch = (async () => { calls++; return new Response("nope", { status: 502 }); }) as typeof fetch;
-  await expect(synthesize("Hello there.", 1)).rejects.toThrow("mouth 502");
+  await expect(synthesize("Hello there.")).rejects.toThrow("mouth 502");
   expect(calls).toBe(2);
 
   calls = 0;
   globalThis.fetch = (async () => { calls++; return new Response("bad voice", { status: 400 }); }) as typeof fetch;
-  await expect(synthesize("Hello there.", 2)).rejects.toThrow("mouth 400");
+  await expect(synthesize("Hello there.")).rejects.toThrow("mouth 400");
   expect(calls).toBe(1);
 });
 

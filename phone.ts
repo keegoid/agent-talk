@@ -20,11 +20,12 @@ import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { renderUnicodeCompact } from "uqr";
 import {
-  SYSTEM, WORK, brainModel, checkVoice, earsModel, forSpeech, preflight, qwenStream, speechFilter, speechQueue, synthesize, transcribe, unmarkSpoken,
+  SYSTEM, WORK, brainModel, cachedClip, checkVoice, earsModel, forSpeech, preflight, qwenStream, speechFilter, speechQueue, synthesize, transcribe, unmarkSpoken,
   type Turn,
 } from "./talk.ts";
 import { HOME, PERSONA, STATE_DIR } from "./config.ts";
 import { BRAINS, isBrain, type Approval, type BrainId } from "./brains.ts";
+import { wavFile } from "./ptt.ts";
 
 const PORT = Number(process.env.AGENT_TALK_PHONE_PORT ?? 8443);
 const CA_PORT = Number(process.env.AGENT_TALK_CA_PORT ?? 8080);
@@ -108,15 +109,28 @@ export function demuxerFor(b: Uint8Array): string | null {
   return null;
 }
 
-/** Decode phone audio to 16 kHz mono WAV: one format, local files only, 60 s and 2.5 MB max, 15 s budget. */
-async function decode(src: string, wav: string, demuxer: string): Promise<boolean> {
-  const p = Bun.spawn(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file", "-f", demuxer, "-i", src,
-    "-t", "60", "-ac", "1", "-ar", "16000", "-sample_fmt", "s16", "-fs", "2500000", wav], { stdout: "ignore", stderr: "pipe" });
-  const timer = setTimeout(() => p.kill(), 15_000);
-  const code = await p.exited;
-  clearTimeout(timer);
-  if (code !== 0) console.error(`ffmpeg: ${await new Response(p.stderr).text()}`);
-  return code === 0;
+/**
+ * Decode phone audio to 16 kHz mono WAV: one known container, 60 s and 2.5 MB max, 15 s budget. ffmpeg writes raw
+ * PCM to a pipe and the WAV header is ours, so its sizes are exact. WebM and Ogg come in on stdin; MP4 goes through a
+ * private temp file, because an MP4 with its index at the end needs to seek (a 55 s one fails from a pipe).
+ */
+export async function decode(audio: Uint8Array, demuxer: string): Promise<Uint8Array | null> {
+  const seek = demuxer === "mp4";
+  const src = seek ? join(WORK, `phone-${crypto.randomUUID()}.mp4`) : null;
+  try {
+    if (src) writeFileSync(src, audio, { mode: 0o600 });
+    const p = Bun.spawn(["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", src ? "file,pipe" : "pipe", "-f", demuxer,
+      "-i", src ?? "pipe:0", "-t", "60", "-ac", "1", "-ar", "16000", "-f", "s16le", "-fs", "2500000", "pipe:1"],
+      { stdin: src ? "ignore" : new Blob([audio]), stdout: "pipe", stderr: "pipe", timeout: 15_000 });
+    const [pcm, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited]);
+    if (code !== 0) { console.error(`ffmpeg (${code}): ${err.trim().slice(-300)}`); return null; }
+    return wavFile(new Uint8Array(pcm), 16000);
+  } catch (e) {
+    console.error(`decode: ${e}`);
+    return null;
+  } finally {
+    if (src) try { rmSync(src, { force: true }); } catch (e) { console.error(`decode cleanup: ${e}`); } // never blocks the next turn
+  }
 }
 
 const sessions = new Map<string, Turn[]>();
@@ -128,7 +142,7 @@ function historyFor(id: string): Turn[] {
   }
   return h;
 }
-let turns = 0, busy = false;
+let busy = false;
 
 // ---- Work mode: a brain with tools (brains.ts) does the work; these are its spoken-turn rules.
 const WORK_INSTRUCTIONS =
@@ -146,7 +160,7 @@ let current: { abort: AbortController; answer?: (choice: Approval) => Promise<bo
 
 /** One spoken turn: phone audio in, NDJSON out (heard, tool/approval notes, audio per sentence in order, reply). */
 async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", earsId: string, brainId: string,
-  cues: { busy: string; approval: string }, brain: BrainId = "hermes"): Promise<Response> {
+  cues: { busy: string; approval: string }, brain: BrainId): Promise<Response> {
   const missing = mode === "work" ? BRAINS[brain].missing() : null;
   if (missing) return new Response(missing, { status: 503 });
   const demuxer = demuxerFor(audio);
@@ -154,12 +168,9 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
   if (busy) return new Response("still answering", { status: 429 });
   busy = true;
   const t0 = performance.now();
-  const n = ++turns;
-  const src = join(WORK, `phone-${n}.in`), wav = join(WORK, `phone-${n}.wav`);
-  const temp = [src, wav];
-  const cleanup = () => { for (const f of temp) rmSync(f, { force: true }); busy = false; current = null; };
-  writeFileSync(src, audio);
-  if (!(await decode(src, wav, demuxer))) { cleanup(); return new Response("could not read that audio", { status: 400 }); }
+  const cleanup = () => { busy = false; current = null; };
+  const wav = await decode(audio, demuxer);
+  if (!wav) { cleanup(); return new Response("could not read that audio", { status: 400 }); }
 
   // Stoppable from the start: a hang-up during transcription must not go on to launch a run nobody hears.
   const abort = new AbortController();
@@ -174,16 +185,14 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
       const send = (o: object) => { try { ctl.enqueue(enc.encode(JSON.stringify(o) + "\n")); } catch { /* phone went away */ } };
       // One voice model, as few calls as possible (each call can shift the voice slightly), sent the moment ready.
       let said = 0, n = 0, tFirstAudio = 0;
-      const sendWav = (path: string, text: string, i: number) => {
+      const sendWav = (b64: string, text: string, i: number) => {
         if (!tFirstAudio) tFirstAudio = performance.now();
-        send({ type: "audio", n: i, text, wav: Buffer.from(readFileSync(path)).toString("base64") });
+        send({ type: "audio", n: i, text, wav: b64 });
       };
       const mouth = speechQueue(async text => {
         const i = n++;
-        const { path } = await synthesize(text, i);
-        temp.push(path);
-        sendWav(path, text, i);
-        rmSync(path, { force: true });
+        const { wav } = await synthesize(text);
+        sendWav(Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength).toString("base64"), text, i);
       }, item => sendWav(item.cue!, item.text, n++));
       const say = (s: string) => { const text = forSpeech(s); if (text) { said++; mouth.push({ text }); } };
       const cue = (path: string, text: string) => { said++; mouth.push({ text, cue: path }); };
@@ -463,10 +472,12 @@ if (import.meta.main) {
   if (!addrs.length) { console.error("No LAN address: join Wi-Fi (or the phone's hotspot) first."); process.exit(1); }
   const { key, crt, caDer, fingerprint } = certs(addrs);
   const secret = token();
-  const hello = (await synthesize(PERSONA.catchphrase, 0)).path;
+  const hello = await cachedClip(PERSONA.catchphrase);
   console.log(`  ${voiceNote}`);
-  // Short spoken cues, made once, so work mode never sits silent while tools run or an approval waits.
-  const cues = { busy: (await synthesize("One sec.", 0)).path, approval: (await synthesize("I need your OK on your screen.", 0)).path };
+  // Short spoken cues, made once (and cached across starts), so work mode never sits silent while tools run or an
+  // approval waits; kept as base64, ready to send.
+  const b64 = (w: Uint8Array) => Buffer.from(w.buffer, w.byteOffset, w.byteLength).toString("base64");
+  const cues = { busy: b64(await cachedClip("One sec.")), approval: b64(await cachedClip("I need your OK on your screen.")) };
   for (const [id, b] of Object.entries(BRAINS)) { const why = b.missing(); if (why) console.log(`  ${id} brain is off: ${why}`); }
   const setup = process.argv.includes("--setup");
 
@@ -481,7 +492,7 @@ if (import.meta.main) {
       if (!sameOrigin(req)) return h("forbidden", { status: 403 });
       if (!authorized(req, secret)) return h("unauthorized", { status: 401 });
       const session = (req.headers.get("x-agent-session") ?? "").slice(0, 64) || "default";
-      if (pathname === "/hello") return h(Bun.file(hello), { headers: { "content-type": "audio/wav" } });
+      if (pathname === "/hello") return h(hello, { headers: { "content-type": "audio/wav" } });
       if (pathname === "/approve" && req.method === "POST") {
         const { choice } = await req.json().catch(() => ({})) as { choice?: string };
         const r = await approve(String(choice)); return h(await r.text(), { status: r.status });

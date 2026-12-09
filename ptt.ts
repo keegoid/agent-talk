@@ -9,7 +9,6 @@
  * on a key press takes about half a second and clips the first word. Audio is only kept while you hold the
  * key, plus PREROLL_MS from just before the press, and only in memory until you let go.
  */
-import { writeFileSync } from "node:fs";
 
 export type KeyEvent = { key: "space" | "interrupt" | "other"; kind: "press" | "repeat" | "release" };
 
@@ -95,7 +94,6 @@ export function openMic() {
   };
 }
 
-export function saveWav(path: string, pcm: Uint8Array) { writeFileSync(path, wavFile(pcm)); }
 
 /**
  * Raw keyboard with key releases where the terminal can report them. Returns whether releases are
