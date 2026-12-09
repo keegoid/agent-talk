@@ -207,25 +207,29 @@ function cliAgent(o: {
  * A waiting process keeps the program alive, so a script that is done calls process.exit(), whose handler ends them all.
  */
 type LiveClaude = { proc: Bun.Subprocess<"pipe", "pipe", "pipe">; lines: AsyncGenerator<string>; instructions: string;
-  errTail: () => string; idle?: ReturnType<typeof setTimeout>; busy: boolean; end(force?: boolean): void };
+  errTail: () => string; idle?: ReturnType<typeof setTimeout>; busy: boolean; end(): void };
 const liveClaude = new Map<string, LiveClaude>();
 const MAX_LIVE_CLAUDE = 2;                                         // each process holds a few hundred MB
 const CLAUDE_IDLE_MS = Number(process.env.AGENT_TALK_CLAUDE_IDLE_MS ?? 10 * 60_000);
+/** Every Claude process not yet exited, ending ones included, so exit can kill them all. */
+const claudeProcs = new Set<Bun.Subprocess>();
 // At exit no timer runs, so a later SIGKILL would never come: kill outright.
-process.on("exit", () => { for (const s of [...liveClaude.values()]) s.end(true); });
+process.on("exit", () => { for (const p of claudeProcs) try { p.kill("SIGKILL"); } catch { /* gone */ } });
 
 function startClaude(key: string, instructions: string): LiveClaude {
   const proc = Bun.spawn(claudeArgs(instructions, threads.get(key)), { cwd: AGENT_CWD, env: agentEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  claudeProcs.add(proc);
+  void proc.exited.then(() => claudeProcs.delete(proc));
   let tail = "";
   void (async () => { for await (const c of proc.stderr.pipeThrough(new TextDecoderStream())) tail = (tail + c).slice(-2000); })().catch(() => {});
   const reader = proc.stdout.pipeThrough(new TextDecoderStream()).getReader();
   let hard: ReturnType<typeof setTimeout> | undefined;
   const s: LiveClaude = {
     proc, lines: readLines(reader), instructions, errTail: () => tail, busy: false,
-    end(force = false) {
+    end() {
       if (liveClaude.get(key) === s) liveClaude.delete(key);
       clearTimeout(s.idle);
-      try { proc.kill(force ? "SIGKILL" : "SIGTERM"); } catch { /* gone */ }
+      try { proc.kill("SIGTERM"); } catch { /* gone */ }
       hard ??= setTimeout(() => { try { proc.kill("SIGKILL"); } catch { /* gone */ } }, 3000);
       void proc.exited.then(() => clearTimeout(hard));
       reader.cancel().catch(() => {});
