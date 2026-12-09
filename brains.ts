@@ -71,11 +71,17 @@ export function agentEnv(): Record<string, string> {
  */
 export function claudeArgs(instructions: string, resume?: string): string[] {
   return [
-    "claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    "claude", "-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--include-partial-messages",
     "--permission-mode", "default", "--model", CLAUDE_MODEL, "--append-system-prompt", instructions,
+    // Voice turns skip MCP servers: they slow every start and a spoken turn has no one to approve their tools.
+    "--strict-mcp-config",
     ...(resume ? ["--resume", resume] : []),
   ];
 }
+
+/** One user turn for a Claude Code process reading stream-json on stdin. Exported for tests. */
+export const claudeUserLine = (prompt: string) =>
+  JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: prompt }] } }) + "\n";
 
 /**
  * The argv for one Codex turn. The prompt goes on stdin ("-"), never argv. Sandbox and approvals are set on
@@ -194,6 +200,81 @@ function cliAgent(o: {
   };
 }
 
+/**
+ * Claude Code kept running between turns: each turn is one stream-json user message on the open process, so a
+ * follow-up skips the CLI start-up (settings, hooks, plugins, reloading the thread). A stop, a failure, a change of
+ * instructions, or ten idle minutes (AGENT_TALK_CLAUDE_IDLE_MS) ends the process; the next turn starts a fresh one that resumes the thread.
+ * A waiting process keeps the program alive, so a script that is done calls process.exit(), whose handler ends them all.
+ */
+type LiveClaude = { proc: Bun.Subprocess<"pipe", "pipe", "pipe">; lines: AsyncGenerator<string>; instructions: string;
+  errTail: () => string; idle?: ReturnType<typeof setTimeout>; end(): void };
+const liveClaude = new Map<string, LiveClaude>();
+const MAX_LIVE_CLAUDE = 2;                                         // each process holds a few hundred MB
+const CLAUDE_IDLE_MS = Number(process.env.AGENT_TALK_CLAUDE_IDLE_MS ?? 10 * 60_000);
+process.on("exit", () => { for (const s of liveClaude.values()) s.end(); });
+
+function startClaude(key: string, instructions: string): LiveClaude {
+  const proc = Bun.spawn(claudeArgs(instructions, threads.get(key)), { cwd: AGENT_CWD, env: agentEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  let tail = "";
+  void (async () => { for await (const c of proc.stderr.pipeThrough(new TextDecoderStream())) tail = (tail + c).slice(-2000); })().catch(() => {});
+  const reader = proc.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  let hard: ReturnType<typeof setTimeout> | undefined;
+  const s: LiveClaude = {
+    proc, lines: readLines(reader), instructions, errTail: () => tail,
+    end() {
+      if (liveClaude.get(key) === s) liveClaude.delete(key);
+      clearTimeout(s.idle);
+      try { proc.kill("SIGTERM"); } catch { /* gone */ }
+      hard ??= setTimeout(() => { try { proc.kill("SIGKILL"); } catch { /* gone */ } }, 3000);
+      void proc.exited.then(() => clearTimeout(hard));
+      reader.cancel().catch(() => {});
+    },
+  };
+  return s;
+}
+
+const claude: Brain = {
+  label: "Claude Code · Opus", offline: false,
+  missing: () => Bun.which("claude") ? codeDirsProblem() : "claude is not installed (not on PATH)",
+  async *run(prompt, session, instructions, signal) {
+    if (signal.aborted) { yield { type: "done", text: "", stopped: true }; return; }
+    const key = `claude:${session}`;
+    let s = liveClaude.get(key);
+    if (s && (s.proc.exitCode !== null || s.instructions !== instructions)) { s.end(); s = undefined; }
+    if (!s) {
+      while (liveClaude.size >= MAX_LIVE_CLAUDE) liveClaude.values().next().value!.end();   // oldest first
+      s = startClaude(key, instructions);
+      liveClaude.set(key, s);
+    }
+    const live = s;
+    clearTimeout(live.idle);
+    signal.addEventListener("abort", live.end, { once: true });
+    const limit = setTimeout(live.end, TURN_LIMIT_MS);
+    let finished = false;
+    try {
+      try { live.proc.stdin.write(claudeUserLine(prompt)); live.proc.stdin.flush(); } catch { /* a dead process: reported below */ }
+      while (!finished) {
+        const next = await live.lines.next().catch(() => ({ done: true as const, value: undefined }));
+        if (next.done) break;                                       // the process ended: stopped, killed, or crashed
+        for (const ev of claudeEvents(next.value, id => remember(key, id))) {
+          if (ev.type === "done") finished = true;
+          yield ev;
+        }
+      }
+      if (!finished) {
+        if (!signal.aborted) console.error(`claude exited ${live.proc.exitCode ?? "?"}: ${live.errTail().trim().slice(-400)}`);
+        yield { type: "done", text: "", failed: !signal.aborted, stopped: signal.aborted };
+      }
+    } finally {
+      clearTimeout(limit);
+      signal.removeEventListener("abort", live.end);
+      // Only a turn that ended cleanly leaves the process for the next one; anything else could leave its output behind.
+      if (finished && live.proc.exitCode === null) live.idle = setTimeout(live.end, CLAUDE_IDLE_MS);
+      else live.end();
+    }
+  },
+};
+
 // ---- Hermes: the same agent as the Hermes CLI (tools, files, skills, memory) via its loopback API server.
 const HERMES = process.env.AGENT_TALK_HERMES_URL ?? "http://127.0.0.1:8642";
 /** Hermes's API key, read from its own .env at startup and never logged. */
@@ -294,8 +375,7 @@ const hermes: Brain = {
 
 export const BRAINS: Record<BrainId, Brain> = {
   hermes,
-  claude: cliAgent({
-    bin: "claude", label: "Claude Code · Opus", argv: claudeArgs, input: (_, prompt) => prompt, parse: claudeEvents }),
+  claude,
   codex: cliAgent({
     bin: "codex", label: "Codex · GPT Sol", argv: (_, resume) => codexArgs(resume),
     // Codex exec has no system-prompt flag; the spoken-turn rules ride in front of every prompt.
