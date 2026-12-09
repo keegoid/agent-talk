@@ -17,7 +17,8 @@
  * The brain streams; each finished sentence goes to the mouth at once and plays in order,
  * so the agent starts talking before the reply is fully written.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAINS, isBrain, readLines, type BrainId } from "./brains.ts";
@@ -171,45 +172,78 @@ export function wavClip(bytes: Uint8Array): Clip {
 export const clipSeconds = (c: Clip) => c.pcm.length / (2 * c.channels * c.rate);
 
 /**
- * One sox player that stays open: each clip's PCM goes straight onto its stdin, so sentences play back to back
- * with no per-clip start-up (afplay spent about 0.8 s of silence per clip). play() resolves when the clip should
- * have finished, or at once if stop() cuts the sound or the player dies; it returns false when the clip did not
- * play out (stopped, aborted, or sox failed). The next play() after a stop opens a fresh player.
+ * One sox player that stays open: each clip's PCM goes straight to it, so sentences play back to back with no
+ * per-clip start-up (afplay spent about 0.8 s of silence per clip). sox reads a private FIFO that it opens itself,
+ * in blocking mode: a pipe from Bun is non-blocking, and sox took the first pause between sentences ("no data
+ * yet") as the end of input, quit, and the next sentence was lost. play() resolves when the clip should have
+ * finished, or at once if stop() cuts the sound or the player dies; it returns false when the clip did not play
+ * out. The next play() after a stop opens a fresh player.
  */
 export function speaker() {
-  let p: ReturnType<typeof spawnPlayer> | null = null, format = "", endsAt = 0;
+  type Player = { proc: Bun.Subprocess<"ignore", "ignore", "pipe">; fifo: string; out: Promise<FileHandle>; writes: Promise<unknown>; opened: boolean };
+  let p: Player | null = null, format = "", endsAt = 0;
   const waiting = new Set<(played: boolean) => void>();
   const release = (played: boolean) => { for (const w of [...waiting]) w(played); };
-  function spawnPlayer(c: Clip) {
-    const proc = Bun.spawn(["play", "-q", "-t", "raw", "-r", String(c.rate), "-e", "signed-integer", "-b", "16", "-c", String(c.channels), "-"],
-      { stdin: "pipe", stdout: "ignore", stderr: "pipe" });
+  // Closes our end and removes the FIFO. If sox never opened it, our pending open is still waiting for a reader:
+  // opening the read end ourselves, without blocking, lets that open finish so nothing is left hanging.
+  const cleanup = (pl: Player) => {
+    if (!pl.opened) try { closeSync(openSync(pl.fifo, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK)); } catch { /* gone */ }
+    void pl.out.then(fh => fh.close()).catch(() => {});
+    rmSync(pl.fifo, { force: true });
+  };
+  function spawnPlayer(c: Clip): Player {
+    const fifo = join(WORK, `speaker-${crypto.randomUUID()}.fifo`);
+    mkdirSync(WORK, { recursive: true, mode: 0o700 });                // owner-only, as mkdtemp made it
+    if (Bun.spawnSync(["mkfifo", "-m", "600", fifo]).exitCode !== 0) throw new Error(`speaker: mkfifo ${fifo} failed`);
+    let proc: Player["proc"];
+    try {
+      proc = Bun.spawn(["play", "-q", "-t", "raw", "-r", String(c.rate), "-e", "signed-integer", "-b", "16", "-c", String(c.channels), fifo],
+        { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    } catch (e) { rmSync(fifo, { force: true }); throw e; }           // sox never started: nothing will open the FIFO
+    const pl: Player = { proc, fifo, out: open(fifo, "w"), writes: Promise.resolve(), opened: false };
+    pl.writes = pl.out.then(() => { pl.opened = true; });
     void proc.exited.then(async code => {
-      if (p !== proc) return;                                   // replaced or stopped on purpose
+      cleanup(pl);
+      if (p !== pl) return;                                    // replaced or stopped on purpose
       p = null; endsAt = 0; release(false);                    // release first: the error text can take a while
       console.error(`      speaker: play exited ${code}: ${(await new Response(proc.stderr).text()).trim().slice(-300)}`);
     });
-    return proc;
+    return pl;
   }
-  const stop = () => { const old = p; p = null; endsAt = 0; try { old?.kill(); } catch { /* gone */ } release(false); };
+  const stop = () => {
+    const old = p; p = null; endsAt = 0;
+    if (old) { try { old.proc.kill(); } catch { /* gone */ } cleanup(old); }
+    release(false);
+  };
   process.on("exit", stop);
   return {
     async play(c: Clip, signal?: AbortSignal): Promise<boolean> {
       if (signal?.aborted) return false;
       const f = `${c.rate}/${c.channels}`;
-      if (!p || p.exitCode !== null || f !== format) { stop(); p = spawnPlayer(c); format = f; }
-      // A player that died between clips refuses the write (EPIPE); its exit handler already reported it.
-      const proc = p;
-      try { proc.stdin.write(c.pcm); } catch { return false; }  // a player that died between clips refuses the write
-      // A failed flush, thrown or rejected, ends this player and releases its waits.
-      const failed = () => { if (p === proc) stop(); };
-      try { void Promise.resolve(proc.stdin.flush()).catch(failed); } catch { failed(); return false; }
-      endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
+      if (!p || p.proc.exitCode !== null || f !== format) { stop(); p = spawnPlayer(c); format = f; }
+      const pl = p;
+      // Writes go in order, each to the last byte (a write may take only part); a failed one (the player died) ends
+      // this player and releases its waits. A clip counts as played only once all of it reached the player.
+      // The clip's end is set when its write begins (after the clips before it), so a late write moves it later too.
+      let clipEnd = 0;
+      const written = pl.writes.then(async () => {
+        const fh = await pl.out;
+        if (p !== pl) return false;                                     // stopped meanwhile: never touch the next player's schedule
+        clipEnd = endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
+        for (let off = 0; off < c.pcm.length;) off += (await fh.write(c.pcm, off)).bytesWritten;
+        return true;
+      }).catch(() => { if (p === pl) stop(); return false; });
+      pl.writes = written;
       return new Promise<boolean>(resolve => {
+        let t: ReturnType<typeof setTimeout> | undefined;
         const finish = (played: boolean) => { clearTimeout(t); waiting.delete(finish); signal?.removeEventListener("abort", onAbort); resolve(played); };
         const onAbort = () => finish(false);
-        const t = setTimeout(() => finish(true), endsAt - performance.now());
         waiting.add(finish);
         signal?.addEventListener("abort", onAbort, { once: true });
+        void written.then(ok => {
+          if (!waiting.has(finish)) return;                               // already stopped or aborted
+          if (!ok) finish(false); else t = setTimeout(() => finish(true), Math.max(0, clipEnd - performance.now()));
+        });
       });
     },
     stop,
