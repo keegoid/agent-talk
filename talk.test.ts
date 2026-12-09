@@ -61,3 +61,18 @@ test("the Talk pacing note rides on the newest user turn only, and never enters 
   await (async () => { for await (const _ of await qwenStream("m", "sys", history.slice(0, 2))) { /* drain */ } })();
   expect(sent.messages.at(-1)).toEqual({ role: "assistant", content: "Hey." });          // no user turn last: no note
 });
+
+test("the speaker survives a pause between sentences (sox once took the pause as end of input and dropped the next one)", async () => {
+  const { speaker } = await import("./talk.ts");
+  const s = speaker();
+  const silent = (sec: number) => ({ rate: 24000, channels: 1, pcm: new Uint8Array(Math.round(24000 * 2 * sec)) });
+  const players = () => Bun.spawnSync(["pgrep", "-f", "^play -q -t raw"]).stdout.toString().trim().split("\n").filter(Boolean);
+  try {
+    expect(await s.play(silent(0.2))).toBe(true);
+    const first = players();
+    await Bun.sleep(800);                                            // longer than the clip: the old pipe player quit here
+    expect(players()).toEqual(first);
+    expect(await s.play(silent(0.2))).toBe(true);
+    expect(players()).toEqual(first);                                // the same player played the next sentence
+  } finally { s.stop(); }
+}, 10_000);
