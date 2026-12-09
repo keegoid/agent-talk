@@ -37,7 +37,7 @@ export const SOURCES = {
   agentVoice: "https://github.com/keegoid/agent-voice",
   earsModel: "LiquidAI/LFM3-Omni-2B-MLX-4bit",
   brainModel: "mlx-community/Qwen3.6-35B-A3B-4bit",
-  brainArgs: ["--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", "qwen", "--reasoning-parser", "qwen3",
+  brainArgs: ["--enable-auto-tool-choice", "--tool-call-parser", "qwen", "--reasoning-parser", "qwen3",
     "--default-chat-template-kwargs", '{"enable_thinking":false}', "--stream-interval", "1"],
   brainMemoryGB: 48,
 } as const;
@@ -65,6 +65,12 @@ function choose(q: string, options: string[]): number {
   }
 }
 const up = (url: string) => fetch(url, { signal: AbortSignal.timeout(3000) }).then(r => r.ok, () => false);
+/** The port a server URL names (its scheme's default when none is written). */
+const portOf = (url: string) => { const u = new URL(url); return Number(u.port || (u.protocol === "https:" ? 443 : 80)); };
+/** The installers below serve on this Mac at a fixed port; true when the URL agent-talk will use is that one. */
+const isLocal = (url: string, port: number) => { const u = new URL(url); return ["127.0.0.1", "localhost"].includes(u.hostname) && portOf(url) === port; };
+const elsewhere = (what: string, url: string, port: number) =>
+  console.log(`\n${what} is set to ${url}, but setup's installer serves 127.0.0.1:${port}. Start yours at ${url}, or unset the variable.`);
 
 /** Runs a command with its output on screen, or only shows it under --dry-run. True when it succeeded. */
 async function run(cmd: string[], opts: { cwd?: string } = {}): Promise<boolean> {
@@ -149,10 +155,11 @@ const PIECES: Piece[] = [
     },
   },
   {
-    name: "mouth (agent-voice on :8880)",
+    name: `mouth (agent-voice at ${MOUTH})`,
     hint: `clone ${SOURCES.agentVoice} and run its setup/setup.sh`,
     ok: () => up(`${MOUTH}/v1/health`),
     async fix() {
+      if (!isLocal(MOUTH, 8880)) return elsewhere("AGENT_TALK_MOUTH", MOUTH, 8880);
       const dir = join(dirname(HERE), "agent-voice");
       const pick = choose("The mouth (agent-voice, the voice agent-talk speaks with) is not running.", [
         `Install it now: ${existsSync(join(dir, ".git")) ? `use ${dir}` : `clone it to ${dir}`} and run its setup (about 8 GB of disk; it asks which voice)`,
@@ -165,10 +172,11 @@ const PIECES: Piece[] = [
     },
   },
   {
-    name: "ears (LFM3-Omni-2B on :8890)",
+    name: `ears (LFM3-Omni-2B at ${EARS})`,
     hint: "./serve-ears.sh",
     ok: () => up(`${EARS}/v1/models`),
     async fix() {
+      if (!isLocal(EARS, 8890)) return elsewhere("AGENT_TALK_EARS", EARS, 8890);
       const pick = choose("The ears (speech-to-text) are not running.", [
         "Keep them running in the background, now and after login (recommended)",
         "Start them now, until I log out",
@@ -181,10 +189,12 @@ const PIECES: Piece[] = [
     },
   },
   {
-    name: "brain (an OpenAI-compatible server on :8000)",
-    hint: `vllm-mlx serve ${SOURCES.brainModel} ${SOURCES.brainArgs.join(" ")}`,
+    name: `brain (an OpenAI-compatible server at ${BRAIN})`,
+    hint: `vllm-mlx serve ${SOURCES.brainModel} --port ${portOf(BRAIN)} ${SOURCES.brainArgs.join(" ")}`,
     ok: () => up(`${BRAIN}/v1/models`),
     async fix() {
+      const host = new URL(BRAIN).hostname;
+      if (!["127.0.0.1", "localhost"].includes(host)) return elsewhere("AGENT_TALK_BRAIN", BRAIN, portOf(BRAIN));
       const gb = Math.round(totalmem() / 2 ** 30), enough = gb >= SOURCES.brainMemoryGB;
       console.log(`\nThe brain is not running. This Mac has ${gb} GB of memory; the recommended local brain wants ${SOURCES.brainMemoryGB} GB or more.`);
       const install = `Install vllm-mlx and serve ${SOURCES.brainModel} (about 20 GB), kept running in the background`;
@@ -195,7 +205,8 @@ const PIECES: Piece[] = [
       const choice = order[choose("Brain:", order)]!;
       if (choice === skip) return;
       if (!Bun.which("vllm-mlx") && !(await run(["uv", "tool", "install", "vllm-mlx"]))) return;
-      const cmd = [Bun.which("vllm-mlx") ?? join(HOME, ".local/bin/vllm-mlx"), "serve", SOURCES.brainModel, ...SOURCES.brainArgs];
+      // Served on the port agent-talk will call (AGENT_TALK_BRAIN, or :8000), so the wait below and every turn find it.
+      const cmd = [Bun.which("vllm-mlx") ?? join(HOME, ".local/bin/vllm-mlx"), "serve", SOURCES.brainModel, "--port", String(portOf(BRAIN)), ...SOURCES.brainArgs];
       console.log("  The first start downloads the model, which can take a while.");
       if (choice !== now ? await launchAgent("brain", cmd) : startNow("brain", cmd)) await waitFor(`${BRAIN}/v1/models`, "the brain", 60);
     },
@@ -288,7 +299,8 @@ async function setupPersona(): Promise<boolean> {
 }
 
 if (import.meta.main) {
-  if (flag("persona-only")) process.exit((await setupPersona()) ? 0 : 1);
+  // --check only reports, even next to --persona-only.
+  if (flag("persona-only") && !flag("check")) process.exit((await setupPersona()) ? 0 : 1);
 
   console.log("agent-talk setup: checks each piece and offers options for anything missing. Safe to re-run.\n");
   const status = async () => Promise.all(PIECES.map(async p => ({ p, ok: await p.ok() })));

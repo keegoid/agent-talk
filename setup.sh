@@ -29,6 +29,7 @@ if ! command -v bun >/dev/null 2>&1; then
   brew install oven-sh/bun/bun
 fi
 
-for a in "$@"; do [[ "$a" == "--check" || "$a" == "--dry-run" ]] && exec bun setup.ts "$@"; done
+# Nothing is installed under --check, --dry-run or --yes, project dependencies included (setup.ts needs none).
+for a in "$@"; do [[ "$a" == "--check" || "$a" == "--dry-run" || "$a" == "--yes" ]] && exec bun setup.ts "$@"; done
 bun install --frozen-lockfile >/dev/null
 exec bun setup.ts "$@"
