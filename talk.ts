@@ -99,10 +99,78 @@ export async function synthesize(text: string, n: number, retried = false): Prom
   return { path, ms: performance.now() - t0 };
 }
 
-function audioSeconds(path: string): number {
-  const out = Bun.spawnSync(["afinfo", path]).stdout.toString();
-  return Number(out.match(/estimated duration: ([\d.]+)/)?.[1] ?? 0);
+/** 16-bit PCM from a WAV file, read from its chunks rather than a fixed 44-byte header. */
+export type Clip = { rate: number; channels: number; pcm: Uint8Array };
+export function wavClip(bytes: Uint8Array): Clip {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (o: number) => String.fromCharCode(...bytes.subarray(o, o + 4));
+  if (bytes.length < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("not a WAV file");
+  let rate = 0, channels = 0, bits = 0, encoding = 0;
+  for (let o = 12; o + 8 <= bytes.length;) {
+    const id = tag(o), n = v.getUint32(o + 4, true);
+    if (id === "fmt ") {
+      if (n < 16 || o + 8 + n > bytes.length) throw new Error("WAV fmt chunk is cut short");
+      encoding = v.getUint16(o + 8, true);
+      // Extensible: the real encoding is the first two bytes of the subformat GUID (1 = PCM).
+      if (encoding === 0xfffe) encoding = n >= 40 ? v.getUint16(o + 8 + 24, true) : 0; channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); bits = v.getUint16(o + 22, true); }
+    if (id === "data") {
+      // Only plain 16-bit PCM (format 1, or extensible with a PCM subformat); anything else is compressed or float.
+      if (encoding !== 1 || bits !== 16 || !rate || !channels)
+        throw new Error(`unsupported WAV: format ${encoding}, ${bits}-bit, ${rate} Hz, ${channels} ch`);
+      return { rate, channels, pcm: bytes.subarray(o + 8, Math.min(bytes.length, o + 8 + n)) };
+    }
+    o += 8 + n + (n & 1);
+  }
+  throw new Error("WAV has no data chunk");
 }
+export const clipSeconds = (c: Clip) => c.pcm.length / (2 * c.channels * c.rate);
+
+/**
+ * One sox player that stays open: each clip's PCM goes straight onto its stdin, so sentences play back to back
+ * with no per-clip start-up (afplay spent about 0.8 s of silence per clip). play() resolves when the clip should
+ * have finished, or at once if stop() cuts the sound or the player dies; it returns false when the clip did not
+ * play out (stopped, aborted, or sox failed). The next play() after a stop opens a fresh player.
+ */
+export function speaker() {
+  let p: ReturnType<typeof spawnPlayer> | null = null, format = "", endsAt = 0;
+  const waiting = new Set<(played: boolean) => void>();
+  const release = (played: boolean) => { for (const w of [...waiting]) w(played); };
+  function spawnPlayer(c: Clip) {
+    const proc = Bun.spawn(["play", "-q", "-t", "raw", "-r", String(c.rate), "-e", "signed-integer", "-b", "16", "-c", String(c.channels), "-"],
+      { stdin: "pipe", stdout: "ignore", stderr: "pipe" });
+    void proc.exited.then(async code => {
+      if (p !== proc) return;                                   // replaced or stopped on purpose
+      p = null; endsAt = 0; release(false);                    // release first: the error text can take a while
+      console.error(`      speaker: play exited ${code}: ${(await new Response(proc.stderr).text()).trim().slice(-300)}`);
+    });
+    return proc;
+  }
+  const stop = () => { const old = p; p = null; endsAt = 0; try { old?.kill(); } catch { /* gone */ } release(false); };
+  process.on("exit", stop);
+  return {
+    async play(c: Clip, signal?: AbortSignal): Promise<boolean> {
+      if (signal?.aborted) return false;
+      const f = `${c.rate}/${c.channels}`;
+      if (!p || p.exitCode !== null || f !== format) { stop(); p = spawnPlayer(c); format = f; }
+      // A player that died between clips refuses the write (EPIPE); its exit handler already reported it.
+      const proc = p;
+      try { proc.stdin.write(c.pcm); } catch { return false; }  // a player that died between clips refuses the write
+      // A failed flush, thrown or rejected, ends this player and releases its waits.
+      const failed = () => { if (p === proc) stop(); };
+      try { void Promise.resolve(proc.stdin.flush()).catch(failed); } catch { failed(); return false; }
+      endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
+      return new Promise<boolean>(resolve => {
+        const finish = (played: boolean) => { clearTimeout(t); waiting.delete(finish); signal?.removeEventListener("abort", onAbort); resolve(played); };
+        const onAbort = () => finish(false);
+        const t = setTimeout(() => finish(true), endsAt - performance.now());
+        waiting.add(finish);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
+    },
+    stop,
+  };
+}
+const SPEAKER = speaker();
 
 /** Cut streaming text into speakable sentences; returns [complete sentences, remainder]. */
 export function cutSentences(buffer: string): [string[], string] {
@@ -265,24 +333,24 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
   const speaking: Promise<{ path: string; ms: number }>[] = [];
   let tFirstToken = 0, tFirstSentence = 0, tFirstAudio = 0, ttsMs = 0, audioS = 0;
   let done = false;
-  let playing: ReturnType<typeof Bun.spawn> | null = null;
-  signal.addEventListener("abort", () => playing?.kill());
+  let wake = () => {};
+  const nudge = () => { const w = wake; wake = () => {}; w(); };
+  signal.addEventListener("abort", () => { SPEAKER.stop(); nudge(); }, { once: true });
   const player = (async () => {
     for (let i = 0; ; i++) {
-      while (i >= speaking.length) { if (done || signal.aborted) return; await Bun.sleep(10); }
+      while (i >= speaking.length) { if (done || signal.aborted) return; await new Promise<void>(r => (wake = r)); }
       if (signal.aborted) return;
       let job: { path: string; ms: number };
-      try { job = await speaking[i]; } catch { continue; } // already reported by the mouth queue; keep talking
-      const { path, ms } = job;
-      ttsMs += ms; audioS += audioSeconds(path);
+      try { job = await speaking[i]!; } catch { continue; } // already reported by the mouth queue; keep talking
+      let clip: Clip;
+      try { clip = wavClip(readFileSync(job.path)); } catch (e) { console.error(`      speaker: ${e}`); continue; } // skip a bad clip, keep talking
+      ttsMs += job.ms; audioS += clipSeconds(clip);
       if (!tFirstAudio) tFirstAudio = performance.now();
-      playing = Bun.spawn(["afplay", path]);
-      await playing.exited;
-      playing = null;
+      await SPEAKER.play(clip, signal);
     }
   })();
   // One voice model, as few calls as possible; the next batch synthesizes while this one plays.
-  const mouth = speechQueue(async text => { const job = synthesize(text, speaking.length); speaking.push(job); await job; });
+  const mouth = speechQueue(async text => { const job = synthesize(text, speaking.length); speaking.push(job); nudge(); await job; });
   const say = (s: string) => {
     if (signal.aborted) return;
     if (!tFirstSentence) tFirstSentence = performance.now();
@@ -302,6 +370,7 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
   const reply = speech.text;
   await mouth.drain();
   done = true;
+  nudge();
   console.log(`${PERSONA.name.toLowerCase()}:  ${reply.trim()}`);
   await player;
   if (signal.aborted) console.log("      [cut off]");
@@ -368,7 +437,7 @@ if (import.meta.main) {
     // Greet out loud so the speakers are proven before anyone says a word.
     const hello = await synthesize(PERSONA.catchphrase, 0);
     console.log(voiceNote);
-    await Bun.spawn(["afplay", hello.path]).exited;
+    await SPEAKER.play(wavClip(readFileSync(hello.path)));
 
     let busy: Promise<void> = Promise.resolve();
     let current: AbortController | null = null;

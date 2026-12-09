@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
-import { synthesize, WORK } from "./talk.ts";
+import { clipSeconds, synthesize, wavClip, WORK } from "./talk.ts";
+import { wavFile } from "./ptt.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -25,4 +26,22 @@ test("one bad sample from the mouth is retried once, a second failure is reporte
   globalThis.fetch = (async () => { calls++; return new Response("bad voice", { status: 400 }); }) as typeof fetch;
   await expect(synthesize("Hello there.", 2)).rejects.toThrow("mouth 400");
   expect(calls).toBe(1);
+});
+
+test("wavClip reads PCM from the chunks, not a fixed header, and knows its length", () => {
+  const pcm = new Uint8Array(24000 * 2).fill(7);                   // one second at 24 kHz mono
+  const plain = wavClip(wavFile(pcm, 24000));
+  expect(plain.rate).toBe(24000);
+  expect(plain.channels).toBe(1);
+  expect(plain.pcm).toEqual(pcm);
+  expect(clipSeconds(plain)).toBe(1);
+  // A LIST chunk before data (as some writers add) must be skipped, not played as noise.
+  const w = wavFile(pcm, 24000), list = new Uint8Array([..."LIST"].map(c => c.charCodeAt(0)).concat([4, 0, 0, 0, 1, 2, 3, 4]));
+  const withList = new Uint8Array([...w.subarray(0, 36), ...list, ...w.subarray(36)]);
+  expect(wavClip(withList).pcm).toEqual(pcm);
+  expect(() => wavClip(new Uint8Array(8))).toThrow();
+  const float = wavFile(pcm, 24000); new DataView(float.buffer).setUint16(20, 3, true);   // format 3: IEEE float, not 16-bit PCM
+  expect(() => wavClip(float)).toThrow(/format 3/);
+  const cut = wavFile(pcm, 24000); new DataView(cut.buffer).setUint32(16, 8, true);        // fmt chunk too short to hold its fields
+  expect(() => wavClip(cut)).toThrow(/cut short/);
 });
