@@ -238,24 +238,39 @@ const hermes: Brain = {
   label: "Hermes · Qwen (offline)", offline: true,
   missing: () => HERMES_KEY ? null : "Hermes is not set up: add API_SERVER_KEY to ~/.hermes/.env",
   async *run(prompt, session, instructions, signal) {
+    const stoppedEarly: BrainEvent = { type: "done", text: "", stopped: true };
+    if (signal.aborted) { yield stoppedEarly; return; }
     if (!(await ensureHermes())) throw new Error("Hermes gateway did not come up");
+    if (signal.aborted) { yield stoppedEarly; return; }
     const r = await fetch(`${HERMES}/v1/runs`, { method: "POST", headers: hermesHeaders(),
       body: JSON.stringify({ input: prompt, session_id: `agent-talk-${session}`, instructions }) });
     if (!r.ok) throw new Error(`hermes runs ${r.status}: ${await r.text()}`);
     const { run_id } = await r.json() as { run_id: string };
-    // Stop asks Hermes to cancel; the run then ends on its own with run.cancelled.
-    const stop = () => { void fetch(`${HERMES}/v1/runs/${run_id}/stop`, { method: "POST", headers: hermesHeaders() }).catch(() => {}); };
-    signal.addEventListener("abort", stop, { once: true });
+    // Stop asks Hermes to cancel, retrying until it accepts or the run ends; the run then ends with run.cancelled.
+    // A stop pressed while the run was being created is honored here, once there is a run to stop.
+    let ended = false;
+    const stop = async () => {
+      for (let tries = 1; !ended; tries++) {
+        const ok = await fetch(`${HERMES}/v1/runs/${run_id}/stop`, { method: "POST", headers: hermesHeaders() }).then(r => r.ok, () => false);
+        if (ok) return;
+        console.error(`      hermes refused stop (try ${tries}); retrying`);
+        await Bun.sleep(1000);
+      }
+    };
+    const onAbort = () => void stop();
+    if (signal.aborted) onAbort(); else signal.addEventListener("abort", onAbort, { once: true });
     const answer = (promptId: string, generation: number) => async (choice: Approval) => {
       const a = await fetch(`${HERMES}/v1/runs/${run_id}/approval`, { method: "POST", headers: hermesHeaders(),
         body: JSON.stringify({ request_id: promptId, execution_generation: generation, choice }) });
       return a.ok;
     };
-    const ev = await fetch(`${HERMES}/v1/runs/${run_id}/events`, { headers: hermesHeaders() });
-    if (!ev.ok || !ev.body) throw new Error(`hermes events ${ev.status}`);
-    const reader = ev.body.pipeThrough(new TextDecoderStream()).getReader();
+    let reader: { read(): Promise<{ done: boolean; value?: string }>; cancel(): Promise<void> } | undefined;
     try {
-      for await (const line of readLines(reader)) {
+      const ev = await fetch(`${HERMES}/v1/runs/${run_id}/events`, { headers: hermesHeaders() });
+      if (!ev.ok || !ev.body) throw new Error(`hermes events ${ev.status}`);
+      const r = ev.body.pipeThrough(new TextDecoderStream()).getReader();
+      reader = r;
+      for await (const line of readLines(r)) {
         if (!line.startsWith("data:")) continue;
         let d: unknown; try { d = JSON.parse(line.slice(5)); } catch { continue; }
         for (const e of hermesEvents(d, answer)) {
@@ -265,8 +280,9 @@ const hermes: Brain = {
       }
       yield { type: "done", text: "", failed: !signal.aborted, stopped: signal.aborted };
     } finally {
-      signal.removeEventListener("abort", stop);
-      reader.cancel().catch(() => {});
+      ended = true;
+      signal.removeEventListener("abort", onAbort);
+      reader?.cancel().catch(() => {});
     }
   },
 };
