@@ -26,3 +26,7 @@ test("a persona's personality may name a preset, or be its own text", () => {
   expect(personalityText({ ...base, personality: "guide" })).toContain("calm, patient");
   expect(personalityText({ ...base, personality: "You are Ada, a pirate." })).toBe("You are Ada, a pirate.");
 });
+
+test("a name with replacement tokens stays literal", () => {
+  expect(presetText("companion", { name: "A$&B", user: "S$'", adult: false })).toContain("You are A$&B:");
+});

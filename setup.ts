@@ -7,7 +7,7 @@
  *
  * Other fields already in persona.json (codeDirs, workNotes, catchphrase) are kept.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ADULT_PRESETS, PRESETS, STATE_DIR, presetText } from "./config.ts";
@@ -36,13 +36,13 @@ async function voices(): Promise<string[]> {
 /** The preset introduces itself in two sentences, spoken in the chosen voice. Needs the brain and the mouth. */
 async function sample(preset: string, name: string, user: string, voice: string, adult: boolean): Promise<void> {
   const models = await (await fetch(`${BRAIN}/v1/models`, { signal: AbortSignal.timeout(3000) })).json() as { data: { id: string }[] };
-  const r = await fetch(`${BRAIN}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" },
+  const r = await fetch(`${BRAIN}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000),
     body: JSON.stringify({ model: models.data[0]!.id, temperature: 0.8, max_tokens: 120, messages: [
       { role: "system", content: presetText(preset, { name, user, adult }) + "\n\nThis is spoken aloud: plain speech, no markdown or emoji." },
       { role: "user", content: `Introduce yourself to ${user} in two short sentences, in character.` }] }) });
   const text = String(((await r.json()) as any).choices[0].message.content ?? "").trim();
   console.log(`  ${preset}: "${text}"`);
-  const wav = await fetch(`${MOUTH}/v1/audio/speech`, { method: "POST", headers: { "content-type": "application/json" },
+  const wav = await fetch(`${MOUTH}/v1/audio/speech`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(120_000),
     body: JSON.stringify({ model: "qwen3-tts", input: text, voice, response_format: "wav" }) });
   if (!wav.ok) { console.log(`  (could not speak it: mouth ${wav.status})`); return; }
   const f = join(tmpdir(), `agent-talk-sample-${crypto.randomUUID()}.wav`);
@@ -74,11 +74,15 @@ if (import.meta.main) {
       try { await sample(p, name, user, voice, adult); } catch (e) { console.log(`  ${p}: no sample (${String(e).slice(0, 80)}); the brain and the mouth must be running`); }
     }
   }
-  const current = typeof old.personality === "string" && PRESETS.includes(old.personality) ? old.personality : "companion";
-  const pickP = arg("personality") ?? ask("Personality (number or name)", current);
-  const personality = PRESETS[Number(pickP) - 1] ?? pickP;
-  if (!PRESETS.includes(personality)) { console.error(`No personality called "${personality}" (have: ${PRESETS.join(", ")}).`); process.exit(1); }
-  if (ADULT_PRESETS.has(personality) && !adult) {
+  // A personality of your own (text, or a Hermes key) is kept unless you pick a shipped one.
+  const custom = old.personality !== undefined && !(typeof old.personality === "string" && PRESETS.includes(old.personality));
+  const current = custom ? "keep" : typeof old.personality === "string" ? old.personality : "companion";
+  const pickP = arg("personality") ?? ask(custom ? "Personality (number or name; Enter keeps your own)" : "Personality (number or name)", current);
+  const personality = pickP === "keep" && custom ? old.personality : PRESETS[Number(pickP) - 1] ?? pickP;
+  if (typeof personality === "string" && !(pickP === "keep" && custom) && !PRESETS.includes(personality)) {
+    console.error(`No personality called "${personality}" (have: ${PRESETS.join(", ")}).`); process.exit(1);
+  }
+  if (typeof personality === "string" && ADULT_PRESETS.has(personality) && !adult) {
     const ok = ask(`"${personality}" is adults-only and includes explicit content. Are you 18 or older and want it? (yes/no)`, "no");
     if (ok.toLowerCase() !== "yes") { console.error("Kept out: pick another personality, or run again and answer yes."); process.exit(1); }
     adult = true;
@@ -86,8 +90,10 @@ if (import.meta.main) {
 
   const persona = { ...old, name, user, voice, personality, ...(adult ? { adult: true } : {}) };
   mkdirSync(dirname(FILE), { recursive: true, mode: 0o700 });
-  writeFileSync(FILE, JSON.stringify(persona, null, 2) + "\n", { mode: 0o600 });
-  chmodSync(FILE, 0o600);
-  console.log(`\nSaved: ${name}, talking with ${user}, voice ${voice}, personality ${personality}.`);
+  // Written whole to a new owner-only file, then renamed into place: an interruption never leaves half a persona.
+  const tmp = `${FILE}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(persona, null, 2) + "\n", { mode: 0o600 });
+  renameSync(tmp, FILE);
+  console.log(`\nSaved: ${name}, talking with ${user}, voice ${voice}, personality ${typeof personality === "string" ? personality : "your own (kept)"}.`);
   console.log("Start talking with: bun talk.ts   (or bun phone.ts for your phone)");
 }

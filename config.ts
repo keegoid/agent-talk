@@ -68,7 +68,7 @@ export const ADULT_PRESETS = new Set(["unfiltered"]);
 export function presetText(preset: string, p: Pick<Persona, "name" | "user" | "adult"> = PERSONA): string {
   if (ADULT_PRESETS.has(preset) && !p.adult)
     throw new Error(`the "${preset}" personality is adults-only: add "adult": true to persona.json to use it`);
-  return readFileSync(join(PRESET_DIR, `${preset}.md`), "utf8").replaceAll("{name}", p.name).replaceAll("{user}", p.user);
+  return readFileSync(join(PRESET_DIR, `${preset}.md`), "utf8").replaceAll("{name}", () => p.name).replaceAll("{user}", () => p.user); // functions: a "$&" in a name stays literal
 }
 
 /** The personality text: a preset, inline text, or read from Hermes so a Hermes user keeps one source of truth. */
