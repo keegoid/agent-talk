@@ -52,7 +52,7 @@ About an hour the first time, mostly downloads (~25 GB). Needs macOS on Apple Si
 
    With less memory, serve a smaller Qwen. Keep it running with a LaunchAgent once you are happy with it.
 
-4. **Persona.** Write `~/.agent-talk/persona.json` (next section). Without one you get a generic "Assistant".
+4. **Persona.** Run `bun setup.ts`: name your agent, pick a voice and a personality (it can play each one introducing itself), and it writes `~/.agent-talk/persona.json`. Without it you get the `companion` personality under the name "Assistant".
 
 5. **Check, then talk.**
 
@@ -67,14 +67,25 @@ Optional after that: [Work mode](#work-mode-a-brain-with-tools) and [the phone](
 
 ## Your persona
 
-Who is talking lives in `~/.agent-talk/persona.json` (fields in `config.ts`), so the code carries nothing personal. agent-talk already tells the brain the conversation is spoken (one to three short sentences, no markdown), so the personality only needs to say **who** it is: temperament, how it talks, what it cares about, what it will not do. A few concrete sentences beat a list of adjectives:
+Who is talking lives in `~/.agent-talk/persona.json` (fields in `config.ts`), so the code carries nothing personal. `bun setup.ts` writes it for you; run it again any time to change your mind.
+
+Four personalities ship in `personalities/`. Name one in `"personality"`:
+
+| Personality | What it is like |
+|---|---|
+| `companion` (default) | Dry, warm, opinionated, good company |
+| `blackmarket` | Battered black-market tech, proud of its dents, swears for punch |
+| `guide` | Calm, patient teacher; clear explanations, no swearing |
+| `unfiltered` | Adults only: no filter, dark humor, explicit content when you want it. Needs `"adult": true` |
+
+agent-talk already tells the brain the conversation is spoken, lets you set the pace, and speaks each reply in one steady voice, so a personality only has to say **who** it is. To write your own, put the text in `"personality"` instead of a name: temperament, how it talks, what it cares about, what it will not do. A few concrete sentences beat a list of adjectives:
 
 ```json
 {
   "name": "Ada",
   "user": "Sam",
   "voice": "fig_warm_deadpan",
-  "personality": "You are Ada, Sam's assistant. Dry, warm, quick. You lead with the answer, then stop. You notice incentives and weak points and say so plainly. Humor is a quiet edge, used once. You never gush, never pad, never pretend to know what you have not checked.",
+  "personality": "companion",
   "catchphrase": "Ada here.",
   "codeDirs": ["~/code"],
   "workNotes": "Speech-to-text writes my project 'Quill' as 'quil', and 'agent talk' means this repo."
@@ -82,7 +93,7 @@ Who is talking lives in `~/.agent-talk/persona.json` (fields in `config.ts`), so
 ```
 
 - `voice` names an agent-voice voice. At startup agent-talk checks it against the voices `http://127.0.0.1:8880/v1/health` lists.
-- `personality` may instead be `{ "hermes": "<key>" }` to read `agent.personalities.<key>` from `~/.hermes/config.yaml`, so Hermes and Talk mode share one personality.
+- `personality` is a shipped personality's name, your own text, or `{ "hermes": "<key>" }` to read `agent.personalities.<key>` from `~/.hermes/config.yaml`, so Hermes and Talk mode share one personality.
 - `codeDirs` is where Work-mode agents start and the only place Codex may write. Leave it out if you only use Talk mode.
 - `workNotes` is extra context for Work mode, for example names speech-to-text tends to mangle.
 - To keep a persona in a repo of its own, point at it: `AGENT_TALK_PERSONA=/path/persona.json`, and `AGENT_TALK_HOME=/path/state` for a separate state folder.
