@@ -195,8 +195,11 @@ export function speaker() {
     const fifo = join(WORK, `speaker-${crypto.randomUUID()}.fifo`);
     mkdirSync(WORK, { recursive: true, mode: 0o700 });                // owner-only, as mkdtemp made it
     if (Bun.spawnSync(["mkfifo", "-m", "600", fifo]).exitCode !== 0) throw new Error(`speaker: mkfifo ${fifo} failed`);
-    const proc = Bun.spawn(["play", "-q", "-t", "raw", "-r", String(c.rate), "-e", "signed-integer", "-b", "16", "-c", String(c.channels), fifo],
-      { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    let proc: Player["proc"];
+    try {
+      proc = Bun.spawn(["play", "-q", "-t", "raw", "-r", String(c.rate), "-e", "signed-integer", "-b", "16", "-c", String(c.channels), fifo],
+        { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    } catch (e) { rmSync(fifo, { force: true }); throw e; }           // sox never started: nothing will open the FIFO
     const pl: Player = { proc, fifo, out: open(fifo, "w"), writes: Promise.resolve(), opened: false };
     pl.writes = pl.out.then(() => { pl.opened = true; });
     void proc.exited.then(async code => {
@@ -219,13 +222,19 @@ export function speaker() {
       const f = `${c.rate}/${c.channels}`;
       if (!p || p.proc.exitCode !== null || f !== format) { stop(); p = spawnPlayer(c); format = f; }
       const pl = p;
-      // Writes go in order; a failed one (the player died) ends this player and releases its waits.
-      pl.writes = pl.writes.then(async () => { await (await pl.out).write(c.pcm); }).catch(() => { if (p === pl) stop(); });
+      // Writes go in order, each to the last byte (a write may take only part); a failed one (the player died) ends
+      // this player and releases its waits. A clip counts as played only once all of it reached the player.
+      const written = pl.writes.then(async () => {
+        const fh = await pl.out;
+        for (let off = 0; off < c.pcm.length;) off += (await fh.write(c.pcm, off)).bytesWritten;
+        return true;
+      }).catch(() => { if (p === pl) stop(); return false; });
+      pl.writes = written;
       endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
       return new Promise<boolean>(resolve => {
         const finish = (played: boolean) => { clearTimeout(t); waiting.delete(finish); signal?.removeEventListener("abort", onAbort); resolve(played); };
         const onAbort = () => finish(false);
-        const t = setTimeout(() => finish(true), endsAt - performance.now());
+        const t = setTimeout(() => void written.then(finish), endsAt - performance.now());
         waiting.add(finish);
         signal?.addEventListener("abort", onAbort, { once: true });
       });

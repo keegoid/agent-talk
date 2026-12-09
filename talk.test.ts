@@ -70,6 +70,7 @@ test("the speaker survives a pause between sentences (sox once took the pause as
   try {
     expect(await s.play(silent(0.2))).toBe(true);
     const first = players();
+    expect(first).toHaveLength(1);                                    // exactly one player, so an empty match cannot pass
     await Bun.sleep(800);                                            // longer than the clip: the old pipe player quit here
     expect(players()).toEqual(first);
     expect(await s.play(silent(0.2))).toBe(true);
