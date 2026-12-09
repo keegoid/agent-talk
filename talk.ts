@@ -316,16 +316,44 @@ export async function qwenStream(model: string, system: string, history: Turn[],
   return deltas(r.body);
 }
 
+/**
+ * A whole reply in one voice call. A long single call is occasionally refused (agent-voice judged a 57-word
+ * reply "suspiciously short audio" twice), so then the reply is made sentence by sentence and joined: a few
+ * voice shifts beat losing the reply. Mono 16-bit, as agent-voice speaks.
+ */
+export async function synthesizeReply(text: string): Promise<{ wav: Uint8Array; ms: number }> {
+  try { return await synthesize(text); } catch (e) {
+    // Only agent-voice's refusal of a bad sample ("suspiciously short/long audio", a 502) is worth splitting; a dead
+    // mouth, a gateway error or a bad request fails at once rather than multiplying calls.
+    if (!/mouth 502: .*suspiciously (short|long)/.test(String(e))) throw e;
+    const [done, rest] = cutSentences(text + " ");
+    const parts = [...done, rest].map(s => s.trim()).filter(Boolean);
+    if (parts.length < 2) throw e;
+    console.error(`      mouth: whole reply refused (${String(e).slice(0, 100)}); speaking it sentence by sentence`);
+    const t0 = performance.now();
+    const clips: Clip[] = [];
+    for (const p of parts) {
+      try { clips.push(wavClip((await synthesize(p)).wav)); }
+      catch (err) { console.error(`      mouth: skipped "${p.slice(0, 60)}": ${String(err).slice(0, 100)}`); } // the rest still plays
+    }
+    if (!clips.length || clips.some(c => c.channels !== 1 || c.rate !== clips[0]!.rate)) throw e;
+    const pcm = new Uint8Array(clips.reduce((n, c) => n + c.pcm.length, 0));
+    let off = 0; for (const c of clips) { pcm.set(c.pcm, off); off += c.pcm.length; }
+    return { wav: wavFile(pcm, clips[0]!.rate), ms: performance.now() - t0 };
+  }
+}
+
 /** cue: a pre-made clip, as base64 WAV, played in order with the speech. */
 export type SpeechItem = { text: string; cue?: string };
 /**
- * Every Qwen3-TTS call re-designs the voice from its description, so each call can sound a little
- * different. Speak with as few calls as possible: the first sentence goes alone (fast first audio),
- * then each later call takes everything queued so far in one piece. Cues are pre-made clips played in order.
+ * Every Qwen3-TTS call re-designs the voice from its description, so each call sounds a little different:
+ * a fast first sentence sent alone came out in a different voice and tone from the rest. So a reply is spoken
+ * in one call, once it is complete (drain). A cue is a pre-made clip and plays as soon as it arrives; text before
+ * it is spoken first, so the order holds. About 2 s more to first audio, measured, for one steady voice.
  */
 export function speechQueue(speak: (text: string) => Promise<void>, play: (item: SpeechItem) => void = () => {}) {
   const queue: SpeechItem[] = [];
-  let running: Promise<void> | null = null;
+  let running: Promise<void> | null = null, draining = false;
   // `running` is set before the loop starts: a queue holding only cues finishes synchronously, and
   // assigning afterwards left it looking busy forever (the 2026-12-08 Work-mode hang after "One sec.").
   const kick = () => {
@@ -338,19 +366,25 @@ export function speechQueue(speak: (text: string) => Promise<void>, play: (item:
           if (queue[0].cue) { play(queue.shift()!); continue; }
           let k = 0;
           while (k < queue.length && !queue[k].cue) k++;
+          if (k === queue.length && !draining) break;               // the reply is still coming: hold it for one call
           const text = queue.splice(0, k).map(x => x.text).join(" ");
           try { await speak(text); } catch (e) { console.error(`mouth: ${e}`); }
         }
       } finally {
         running = null;
         settle();
-        if (queue.length) kick();
+        // Go again only if something can go now: a cue, or anything once draining. Held text waits for drain().
+        if (queue.some(x => x.cue) || (draining && queue.length)) kick();
       }
     })();
   };
   return {
     push(item: SpeechItem) { queue.push(item); kick(); },
-    async drain() { while (running) await running; },
+    /** The reply is complete: speak whatever is held, then wait until everything has been spoken. */
+    async drain() {
+      draining = true;
+      try { do { kick(); while (running) await running; } while (queue.length); } finally { draining = false; }
+    },
   };
 }
 
@@ -447,8 +481,8 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
       await SPEAKER.play(clip, signal);
     }
   })();
-  // One voice model, as few calls as possible; the next batch synthesizes while this one plays.
-  const mouth = speechQueue(async text => { const job = synthesize(text); speaking.push(job); nudge(); await job; });
+  // One voice call per reply, made once the reply is complete (see speechQueue).
+  const mouth = speechQueue(async text => { const job = synthesizeReply(text); speaking.push(job); nudge(); await job; });
   const say = (s: string) => {
     if (signal.aborted) return;
     if (!tFirstSentence) tFirstSentence = performance.now();

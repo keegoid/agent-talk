@@ -20,7 +20,7 @@ import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { renderUnicodeCompact } from "uqr";
 import {
-  SYSTEM, WORK, brainModel, cachedClip, checkVoice, earsModel, forSpeech, preflight, qwenStream, speechFilter, speechQueue, synthesize, transcribe, unmarkSpoken,
+  SYSTEM, WORK, brainModel, cachedClip, checkVoice, earsModel, forSpeech, preflight, qwenStream, speechFilter, speechQueue, synthesizeReply, transcribe, unmarkSpoken,
   type Turn,
 } from "./talk.ts";
 import { HOME, PERSONA, STATE_DIR } from "./config.ts";
@@ -185,7 +185,7 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
     cancel() { if (current) stop(); },
     async start(ctl) {
       const send = (o: object) => { try { ctl.enqueue(enc.encode(JSON.stringify(o) + "\n")); } catch { /* phone went away */ } };
-      // One voice model, as few calls as possible (each call can shift the voice slightly), sent the moment ready.
+      // One voice call per reply (each call can shift the voice), sent the moment it is ready.
       let said = 0, n = 0, tFirstAudio = 0;
       const sendWav = (b64: string, text: string, i: number) => {
         if (!tFirstAudio) tFirstAudio = performance.now();
@@ -193,7 +193,7 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
       };
       const mouth = speechQueue(async text => {
         const i = n++;
-        const { wav } = await synthesize(text);
+        const { wav } = await synthesizeReply(text);
         sendWav(Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength).toString("base64"), text, i);
       }, item => sendWav(item.cue!, item.text, n++));
       const say = (s: string) => { const text = forSpeech(s); if (text) { said++; mouth.push({ text }); } };

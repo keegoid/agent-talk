@@ -9,7 +9,7 @@ you ── mic ──▶ ears (LFM3-Omni-2B, local) ──▶ brain ──▶ mo
                          Work:  Hermes · local Qwen (offline)  ·  Claude Code · Opus  ·  Codex · GPT Sol
 ```
 
-- **Fast.** The reply streams, it is cut into sentences, and the first sentence is spoken while the rest is still being written. Measured on an M-series Mac: first audio about 1.6 s after you stop talking with the local brain.
+- **One steady voice.** The brain's reply streams in, and once it is complete it is spoken in a single voice call, so the voice and tone hold from the first word to the last. Measured on an M-series Mac with the local brain: first audio about 4 s after you stop talking for a two- or three-sentence reply (it was 1.6 s when the first sentence went out alone, in a noticeably different voice).
 - **A voice with character.** The mouth is [agent-voice](https://github.com/keegoid/agent-voice) as installed by its `setup/setup.sh`. It designs the voice from its description on every call (Qwen3-TTS VoiceDesign), which keeps its range, emotion and quirks.
 - **Pick the brain.** Talk mode is the direct local model. Work mode hands your words to a real agent with tools: Hermes on the local model, Claude Code, or Codex. Ears and mouth stay on your Mac whichever brain thinks; only the transcribed words go to a cloud brain, and only if you pick one.
 - **Phone.** `bun phone.ts` serves a hold-to-talk page over HTTPS on your LAN, signed by a private CA that is name-constrained to private addresses, with a per-install token that never leaves the URL fragment.

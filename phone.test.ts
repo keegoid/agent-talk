@@ -97,21 +97,22 @@ test("an inline 🗣️ keeps the words after it", () => {
   expect(said.map(s => s.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, ""))).toEqual(["Read Chapter 2: Getting Started."]);
 });
 
-test("the speech queue sends the first sentence alone, then batches the rest, keeping cues in order", async () => {
+test("the speech queue speaks a whole reply in one call once it is complete, keeping cues in order", async () => {
   const { speechQueue } = require("./talk.ts");
   const calls: string[] = [];
-  let release!: () => void;
-  const firstDone = new Promise<void>(r => (release = r));
-  const q = speechQueue(async (t: string) => { calls.push(t); if (calls.length === 1) await firstDone; }, (c: any) => calls.push(`[cue ${c.text}]`));
+  const q = speechQueue(async (t: string) => { calls.push(t); }, (c: any) => calls.push(`[cue ${c.text}]`));
   q.push({ text: "You sound like you're holding your breath, Sam." });
   q.push({ text: "Stop sweating the gain." });
   q.push({ text: "Just talk." });
-  release();
+  await Bun.sleep(10);
+  expect(calls).toEqual([]);                                          // nothing spoken while the reply is still coming
   await q.drain();
-  expect(calls).toEqual(["You sound like you're holding your breath, Sam.", "Stop sweating the gain. Just talk."]);
+  expect(calls).toEqual(["You sound like you're holding your breath, Sam. Stop sweating the gain. Just talk."]);
   q.push({ text: "Done." }); q.push({ text: "x", cue: "/c.wav" }); q.push({ text: "After." });
+  await Bun.sleep(10);
+  expect(calls.slice(1)).toEqual(["Done.", "[cue x]"]);               // a cue plays at once, after the text before it
   await q.drain();
-  expect(calls.slice(2)).toEqual(["Done.", "[cue x]", "After."]);
+  expect(calls.slice(1)).toEqual(["Done.", "[cue x]", "After."]);
 });
 
 test("a cue on an idle queue never wedges it: later speech still plays and drain finishes", async () => {

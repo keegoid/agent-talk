@@ -103,3 +103,41 @@ test("the speaker plays every clip to its last sample, frame-aligned, even with 
     }
   } finally { s.stop(); rmSync(dir, { recursive: true, force: true }); }
 }, 15_000);
+
+test("a refused whole reply is spoken sentence by sentence and joined, never lost", async () => {
+  const { synthesizeReply } = await import("./talk.ts");
+  const calls: string[] = [];
+  globalThis.fetch = (async (_u: string, init: RequestInit) => {
+    const { input } = JSON.parse(String(init.body));
+    calls.push(input);
+    if (input.split(" ").length > 6) return new Response('{"detail":"suspiciously short"}', { status: 502 });
+    return new Response(wavFile(new Uint8Array(24000 * 2 * 0.5), 24000));            // 0.5 s per sentence
+  }) as typeof fetch;
+  const r = await synthesizeReply("The rain came down hard. The roof held. Nobody slept.");
+  expect(calls.slice(0, 2).every(c => c.startsWith("The rain came down hard. The roof"))).toBe(true); // whole, retried once
+  expect(calls.slice(2)).toEqual(["The rain came down hard.", "The roof held.", "Nobody slept."]);
+  expect(clipSeconds(wavClip(r.wav))).toBeCloseTo(1.5, 2);            // all three joined
+});
+
+test("the fallback keeps the sentences that work, and never splits a reply the mouth did not refuse", async () => {
+  const { synthesizeReply } = await import("./talk.ts");
+  const calls: string[] = [];
+  globalThis.fetch = (async (_u: string, init: RequestInit) => {
+    const { input } = JSON.parse(String(init.body));
+    calls.push(input);
+    if (input.split(" ").length > 6 || input === "The roof held.") return new Response('{"detail":"suspiciously short"}', { status: 502 });
+    return new Response(wavFile(new Uint8Array(24000 * 2 * 0.5), 24000));
+  }) as typeof fetch;
+  const r = await synthesizeReply("The rain came down hard. The roof held. Nobody slept.");
+  expect(clipSeconds(wavClip(r.wav))).toBeCloseTo(1.0, 2);             // two of three sentences, not silence
+
+  calls.length = 0;
+  globalThis.fetch = (async () => { calls.push("x"); return new Response("bad voice", { status: 400 }); }) as unknown as typeof fetch;
+  await expect(synthesizeReply("The rain came down hard. The roof held. Nobody slept.")).rejects.toThrow("mouth 400");
+  expect(calls).toHaveLength(1);                                          // not a refused sample: no split, no extra calls
+
+  calls.length = 0;
+  globalThis.fetch = (async () => { calls.push("x"); return new Response("Bad Gateway", { status: 502 }); }) as unknown as typeof fetch;
+  await expect(synthesizeReply("The rain came down hard. The roof held. Nobody slept.")).rejects.toThrow("mouth 502");
+  expect(calls).toHaveLength(2);                                          // a gateway 502 is retried once, never split
+});
