@@ -155,7 +155,9 @@ export function speaker() {
       // A player that died between clips refuses the write (EPIPE); its exit handler already reported it.
       const proc = p;
       try { proc.stdin.write(c.pcm); } catch { return false; }  // a player that died between clips refuses the write
-      void Promise.resolve(proc.stdin.flush()).catch(() => { if (p === proc) stop(); }); // a failed flush ends this player and releases its waits
+      // A failed flush, thrown or rejected, ends this player and releases its waits.
+      const failed = () => { if (p === proc) stop(); };
+      try { void Promise.resolve(proc.stdin.flush()).catch(failed); } catch { failed(); return false; }
       endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
       return new Promise<boolean>(resolve => {
         const finish = (played: boolean) => { clearTimeout(t); waiting.delete(finish); signal?.removeEventListener("abort", onAbort); resolve(played); };
