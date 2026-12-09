@@ -323,14 +323,19 @@ export async function qwenStream(model: string, system: string, history: Turn[],
  */
 export async function synthesizeReply(text: string): Promise<{ wav: Uint8Array; ms: number }> {
   try { return await synthesize(text); } catch (e) {
+    // Only agent-voice's refusal of a bad sample (502) is worth splitting; a dead mouth or a bad request fails at once.
+    if (!String(e).includes("mouth 502")) throw e;
     const [done, rest] = cutSentences(text + " ");
     const parts = [...done, rest].map(s => s.trim()).filter(Boolean);
     if (parts.length < 2) throw e;
     console.error(`      mouth: whole reply refused (${String(e).slice(0, 100)}); speaking it sentence by sentence`);
     const t0 = performance.now();
     const clips: Clip[] = [];
-    for (const p of parts) clips.push(wavClip((await synthesize(p)).wav));
-    if (clips.some(c => c.channels !== 1 || c.rate !== clips[0]!.rate)) throw e;
+    for (const p of parts) {
+      try { clips.push(wavClip((await synthesize(p)).wav)); }
+      catch (err) { console.error(`      mouth: skipped "${p.slice(0, 60)}": ${String(err).slice(0, 100)}`); } // the rest still plays
+    }
+    if (!clips.length || clips.some(c => c.channels !== 1 || c.rate !== clips[0]!.rate)) throw e;
     const pcm = new Uint8Array(clips.reduce((n, c) => n + c.pcm.length, 0));
     let off = 0; for (const c of clips) { pcm.set(c.pcm, off); off += c.pcm.length; }
     return { wav: wavFile(pcm, clips[0]!.rate), ms: performance.now() - t0 };
