@@ -103,3 +103,18 @@ test("the speaker plays every clip to its last sample, frame-aligned, even with 
     }
   } finally { s.stop(); rmSync(dir, { recursive: true, force: true }); }
 }, 15_000);
+
+test("a refused whole reply is spoken sentence by sentence and joined, never lost", async () => {
+  const { synthesizeReply } = await import("./talk.ts");
+  const calls: string[] = [];
+  globalThis.fetch = (async (_u: string, init: RequestInit) => {
+    const { input } = JSON.parse(String(init.body));
+    calls.push(input);
+    if (input.split(" ").length > 6) return new Response('{"detail":"suspiciously short"}', { status: 502 });
+    return new Response(wavFile(new Uint8Array(24000 * 2 * 0.5), 24000));            // 0.5 s per sentence
+  }) as typeof fetch;
+  const r = await synthesizeReply("The rain came down hard. The roof held. Nobody slept.");
+  expect(calls.slice(0, 2).every(c => c.startsWith("The rain came down hard. The roof"))).toBe(true); // whole, retried once
+  expect(calls.slice(2)).toEqual(["The rain came down hard.", "The roof held.", "Nobody slept."]);
+  expect(clipSeconds(wavClip(r.wav))).toBeCloseTo(1.5, 2);            // all three joined
+});
