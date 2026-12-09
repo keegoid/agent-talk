@@ -20,7 +20,7 @@ import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { renderUnicodeCompact } from "uqr";
 import {
-  SYSTEM, brainModel, cachedClip, checkVoice, earsModel, forSpeech, preflight, qwenStream, speechFilter, speechQueue, synthesize, transcribe, unmarkSpoken,
+  SYSTEM, WORK, brainModel, cachedClip, checkVoice, earsModel, forSpeech, preflight, qwenStream, speechFilter, speechQueue, synthesize, transcribe, unmarkSpoken,
   type Turn,
 } from "./talk.ts";
 import { HOME, PERSONA, STATE_DIR } from "./config.ts";
@@ -110,16 +110,27 @@ export function demuxerFor(b: Uint8Array): string | null {
 }
 
 /**
- * Decode phone audio to 16 kHz mono WAV in memory: pipes only (no files, no other protocols), one known container,
- * 60 s and 2.5 MB max, 15 s budget. ffmpeg writes raw PCM and the WAV header is ours, so its sizes are exact.
+ * Decode phone audio to 16 kHz mono WAV: one known container, 60 s and 2.5 MB max, 15 s budget. ffmpeg writes raw
+ * PCM to a pipe and the WAV header is ours, so its sizes are exact. WebM and Ogg come in on stdin; MP4 goes through a
+ * private temp file, because an MP4 with its index at the end needs to seek (a 55 s one fails from a pipe).
  */
 export async function decode(audio: Uint8Array, demuxer: string): Promise<Uint8Array | null> {
-  const p = Bun.spawn(["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "pipe", "-f", demuxer, "-i", "pipe:0",
-    "-t", "60", "-ac", "1", "-ar", "16000", "-f", "s16le", "-fs", "2500000", "pipe:1"],
-    { stdin: new Blob([audio]), stdout: "pipe", stderr: "pipe", timeout: 15_000 });
-  const [pcm, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited]);
-  if (code !== 0) { console.error(`ffmpeg (${code}): ${err.trim().slice(-300)}`); return null; }
-  return wavFile(new Uint8Array(pcm), 16000);
+  const seek = demuxer === "mp4";
+  const src = seek ? join(WORK, `phone-${crypto.randomUUID()}.mp4`) : null;
+  try {
+    if (src) writeFileSync(src, audio, { mode: 0o600 });
+    const p = Bun.spawn(["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", src ? "file,pipe" : "pipe", "-f", demuxer,
+      "-i", src ?? "pipe:0", "-t", "60", "-ac", "1", "-ar", "16000", "-f", "s16le", "-fs", "2500000", "pipe:1"],
+      { stdin: src ? "ignore" : new Blob([audio]), stdout: "pipe", stderr: "pipe", timeout: 15_000 });
+    const [pcm, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited]);
+    if (code !== 0) { console.error(`ffmpeg (${code}): ${err.trim().slice(-300)}`); return null; }
+    return wavFile(new Uint8Array(pcm), 16000);
+  } catch (e) {
+    console.error(`decode: ${e}`);
+    return null;
+  } finally {
+    if (src) rmSync(src, { force: true });
+  }
 }
 
 const sessions = new Map<string, Turn[]>();

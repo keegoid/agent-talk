@@ -17,7 +17,7 @@
  * The brain streams; each finished sentence goes to the mouth at once and plays in order,
  * so the agent starts talking before the reply is fully written.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAINS, isBrain, readLines, type BrainId } from "./brains.ts";
@@ -105,10 +105,18 @@ export async function synthesize(text: string, retried = false): Promise<{ wav: 
 export async function cachedClip(text: string): Promise<Uint8Array> {
   const dir = join(STATE_DIR, "cues");
   const f = join(dir, new Bun.CryptoHasher("sha256").update(`${VOICE_NAME}\n${text}`).digest("hex").slice(0, 32) + ".wav");
-  if (existsSync(f)) return new Uint8Array(readFileSync(f));
+  if (existsSync(f)) {
+    const cached = new Uint8Array(readFileSync(f));
+    // Whole only if the RIFF size matches the file and the WAV parses; otherwise it was cut short, so make it again.
+    const whole = cached.length >= 12 && new DataView(cached.buffer, cached.byteOffset).getUint32(4, true) + 8 === cached.length;
+    try { if (whole) { wavClip(cached); return cached; } } catch { /* damaged */ }
+  }
   const { wav } = await synthesize(text);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(f, wav, { mode: 0o600 });
+  // Written whole, then renamed into place, so an interrupted write never leaves a cut-short cue behind.
+  const tmp = `${f}.${process.pid}.tmp`;
+  writeFileSync(tmp, wav, { mode: 0o600 });
+  renameSync(tmp, f);
   return wav;
 }
 
