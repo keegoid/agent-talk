@@ -199,15 +199,22 @@ export function forSpeech(text: string): string {
 /**
  * Drops the 🗣️ marker that opens a line and, when it is the persona's own name, the speaker label after it
  * ("🗣️ Ada: Done." → "Done."; "🗣️ Chapter 2: Go." keeps its words). An inline 🗣️ keeps everything after it
- * (forSpeech drops the emoji). The label match holds no sentence punctuation, so a label still streaming in is never cut and spoken before its colon arrives.
+ * (forSpeech drops the emoji). Indentation before the marker is kept, so text already spoken never shifts.
  */
 export function unmarkSpoken(text: string): string {
-  return text.replace(new RegExp(`(^|\\n)🗣️?[ \\t]*(?:${escapedName()}(?: on [\\p{L}\\p{N} '-]+)?:\\s)?`, "gu"), "$1");
+  return text.replace(new RegExp(`(^|\\n[ \\t]*)🗣️?[ \\t]*(?:${escapedName()}(?: on [^:\\n]+)?:\\s)?`, "gu"), "$1");
 }
 
 export function speechFilter() {
   let full = "", consumed = 0;
-  const clean = () => unmarkSpoken(full.replace(/```[\s\S]*?(```|$)/g, " It is on your screen. "));
+  const clean = (final = false) => {
+    let t = full.replace(/```[\s\S]*?(```|$)/g, " It is on your screen. ");
+    // A 🗣️ line waits until its label can be told apart (a colon, 80 characters, or the end of the reply),
+    // so no part of a label is spoken and no text already spoken is removed later.
+    const open = /(?:^|\n)[ \t]*🗣️?[^\n]*$/u.exec(t);
+    if (!final && open && !/:\s/.test(open[0]) && open[0].length < 80) t = t.slice(0, open.index);
+    return unmarkSpoken(t);
+  };
   const pick = (s: string[]) => s.map(x => x.replace(/\s+/g, " ").trim()).filter(x => x && !isIdentityLine(forSpeech(x)));
   return {
     push(delta: string): string[] {
@@ -217,7 +224,7 @@ export function speechFilter() {
       consumed += pending.length - rest.length;
       return pick(sentences);
     },
-    flush(): string[] { const rest = clean().slice(consumed); consumed += rest.length; return pick(rest.trim() ? [rest] : []); },
+    flush(): string[] { const rest = clean(true).slice(consumed); consumed += rest.length; return pick(rest.trim() ? [rest] : []); },
     get text() { return full; },
   };
 }

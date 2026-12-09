@@ -74,6 +74,16 @@ test("a 🗣️ label split across deltas is dropped whole, never half spoken", 
   expect(said).toEqual(["Seventeen files in that repo.", "Mostly noise, nothing to fix."]);
 });
 
+test("an indented 🗣️ line and a punctuated persona name are unmarked without losing words", () => {
+  const { speechFilter, unmarkSpoken } = require("./talk.ts");
+  const f = speechFilter();
+  const said: string[] = [];
+  for (const d of ["Everything is finished now.\n  ", "🗣️ Assist", "ant on Codex", ": Nothing", " left to do. "]) said.push(...f.push(d));
+  said.push(...f.flush());
+  expect(said).toEqual(["Everything is finished now.", "Nothing left to do."]);
+  expect(unmarkSpoken("x\n🗣️ Chapter 2: Go.")).toBe("x\nChapter 2: Go.");
+});
+
 test("a line-opening 🗣️ keeps a label that is not the persona's name", () => {
   const { speechFilter } = require("./talk.ts");
   const f = speechFilter();
