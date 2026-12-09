@@ -193,12 +193,17 @@ export function forSpeech(text: string): string {
 }
 
 /**
- * Turns a growing reply into speakable sentences: fenced code is never read aloud, the 🗣️ closer
- * (a summary of what was just said) and the identity line are dropped.
+ * Turns a growing reply into speakable sentences: fenced code is never read aloud and the identity line is
+ * dropped. 🗣️ marks what is meant to be heard, so its text is spoken without the marker or its "Name:" label.
  */
+/** Drops the 🗣️ marker and the speaker label after it ("🗣️ Ada: Done." → " Done."), keeping the words. */
+export function unmarkSpoken(text: string): string {
+  return text.replace(/🗣️?\s*(?:\p{L}[\p{L}\p{N} .'-]{0,40}:\s)?/gu, " ");
+}
+
 export function speechFilter() {
   let full = "", consumed = 0;
-  const clean = () => full.replace(/```[\s\S]*?(```|$)/g, " It is on your screen. ").split("🗣️")[0];
+  const clean = () => unmarkSpoken(full.replace(/```[\s\S]*?(```|$)/g, " It is on your screen. "));
   const pick = (s: string[]) => s.map(x => x.replace(/\s+/g, " ").trim()).filter(x => x && !isIdentityLine(forSpeech(x)));
   return {
     push(delta: string): string[] {

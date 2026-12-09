@@ -20,7 +20,7 @@ import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { renderUnicodeCompact } from "uqr";
 import {
-  SYSTEM, WORK, brainModel, checkVoice, earsModel, forSpeech, preflight, qwenStream, speechFilter, speechQueue, synthesize, transcribe,
+  SYSTEM, WORK, brainModel, checkVoice, earsModel, forSpeech, preflight, qwenStream, speechFilter, speechQueue, synthesize, transcribe, unmarkSpoken,
   type Turn,
 } from "./talk.ts";
 import { HOME, PERSONA, STATE_DIR } from "./config.ts";
@@ -272,7 +272,7 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
         }
         if (mode === "work") {
           speech.flush().forEach(say);
-          if (said === 0 && reply) say(reply.split("🗣️")[0]);
+          if (said === 0 && reply) say(unmarkSpoken(reply));
         }
         await mouth.drain();
         const timings = { heard: secs(tHeard), firstAudio: tFirstAudio ? secs(tFirstAudio) : null };

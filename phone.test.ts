@@ -54,14 +54,14 @@ test("the CA signs our LAN cert but cannot vouch for a real website; secrets are
 // bun test does not fire process "exit", so remove the scratch dir talk.ts made on import.
 afterAll(() => rmSync(WORK, { recursive: true, force: true }));
 
-test("speech skips code, the identity line and the spoken closer, and streams sentence by sentence", () => {
+test("speech skips code and the identity line, speaks the 🗣️ line without its label, and streams sentence by sentence", () => {
   const { speechFilter } = require("./talk.ts");
   const f = speechFilter();
   const said: string[] = [];
   for (const d of ["**Assistant on Hermes here.** ", "There are seventeen files in that repo. ", "Here's the list:\n```\na.ts\nb.ts", "\n```\n", "Want me to clean it up? ", "\n\n🗣️ Assistant: Seventeen files, mostly noise."])
     said.push(...f.push(d));
   said.push(...f.flush());
-  expect(said).toEqual(["There are seventeen files in that repo.", "Here's the list: It is on your screen.", "Want me to clean it up?"]);
+  expect(said).toEqual(["There are seventeen files in that repo.", "Here's the list: It is on your screen.", "Want me to clean it up?", "Seventeen files, mostly noise."]);
   expect(f.text).toContain("🗣️ Assistant:");
 });
 
