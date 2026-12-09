@@ -29,11 +29,13 @@ import { wavFile } from "./ptt.ts";
 
 const PORT = Number(process.env.AGENT_TALK_PHONE_PORT ?? 8443);
 const CA_PORT = Number(process.env.AGENT_TALK_CA_PORT ?? 8080);
-export const MAX_UPLOAD = 4 * 1024 * 1024;   // ~60 s of phone Opus is ~0.5 MB
+const MAX_UPLOAD = 4 * 1024 * 1024;   // ~60 s of phone Opus is ~0.5 MB
 const MAX_SESSIONS = 8;
+/** What the cues say: the clip is made from this text and the transcript shows the same words. */
+const CUES = { busy: "One sec.", approval: "I need your OK on your screen." } as const;
 
 /** The Mac's LAN IPv4 addresses (Wi-Fi, Ethernet, a phone hotspot), never loopback. */
-export function lanAddresses(): string[] {
+function lanAddresses(): string[] {
   return Object.values(networkInterfaces()).flat()
     .filter((a): a is NonNullable<typeof a> => !!a && a.family === "IPv4" && !a.internal)
     .map(a => a.address);
@@ -46,7 +48,7 @@ function run(cmd: string[]): string {
 }
 
 /** The CA may only vouch for private addresses and local names, never a real website. */
-export const NAME_CONSTRAINTS = "nameConstraints=critical," + [
+const NAME_CONSTRAINTS = "nameConstraints=critical," + [
   "permitted;IP:10.0.0.0/255.0.0.0", "permitted;IP:172.16.0.0/255.240.0.0", "permitted;IP:192.168.0.0/255.255.0.0",
   "permitted;IP:127.0.0.0/255.0.0.0", "permitted;DNS:localhost", "permitted;DNS:local",
 ].join(",");
@@ -209,7 +211,7 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
         const onTool = (tool: string, preview: string) => {
           send({ type: "tool", tool, preview: preview.slice(0, 160) });
           console.log(`      ⚙ ${tool}: ${preview.slice(0, 120)}`);
-          if (!cued && said === 0) { cued = true; cue(cues.busy, "One sec."); }
+          if (!cued && said === 0) { cued = true; cue(cues.busy, CUES.busy); }
         };
 
         if (mode === "talk") {
@@ -231,7 +233,7 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
                 run.answer = ev.answer;
                 send({ type: "approval", command: ev.command, description: ev.description });
                 console.log(`      ⏸ approval needed: ${ev.command}`);
-                cue(cues.approval, "I need your OK on your screen.");
+                cue(cues.approval, CUES.approval);
                 break;
               case "approval.settled": run.answer = undefined; send({ type: "approval.settled" }); break;
               case "done": failed = !!ev.failed; stopped = !!ev.stopped; reply = (ev.text || speech.text).trim(); break;
@@ -467,7 +469,7 @@ const CA_PAGE = `<!doctype html><meta name="viewport" content="width=device-widt
 if (import.meta.main) {
   await preflight();
   const voiceNote = await checkVoice();
-  const earsId = earsModel(), brainId = await brainModel();
+  const [earsId, brainId] = await Promise.all([earsModel(), brainModel()]);
   const addrs = lanAddresses();
   if (!addrs.length) { console.error("No LAN address: join Wi-Fi (or the phone's hotspot) first."); process.exit(1); }
   const { key, crt, caDer, fingerprint } = certs(addrs);
@@ -477,7 +479,7 @@ if (import.meta.main) {
   // Short spoken cues, made once (and cached across starts), so work mode never sits silent while tools run or an
   // approval waits; kept as base64, ready to send.
   const b64 = (w: Uint8Array) => Buffer.from(w.buffer, w.byteOffset, w.byteLength).toString("base64");
-  const cues = { busy: b64(await cachedClip("One sec.")), approval: b64(await cachedClip("I need your OK on your screen.")) };
+  const cues = { busy: b64(await cachedClip(CUES.busy)), approval: b64(await cachedClip(CUES.approval)) };
   for (const [id, b] of Object.entries(BRAINS)) { const why = b.missing(); if (why) console.log(`  ${id} brain is off: ${why}`); }
   const setup = process.argv.includes("--setup");
 
@@ -488,7 +490,7 @@ if (import.meta.main) {
       const { pathname } = new URL(req.url);
       const h = (body: BodyInit | null, init: ResponseInit = {}) =>
         new Response(body, { ...init, headers: { ...SECURITY_HEADERS, ...(init.headers as Record<string, string> ?? {}) } });
-      if (pathname === "/" && req.method === "GET") return h(PAGE.replace("__BRAINS__", JSON.stringify(BRAINS)).replace("__NAME__", PERSONA.name.replace(/[<>&"']/g, "")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (pathname === "/" && req.method === "GET") return h(PAGE.replace("__BRAINS__", () => JSON.stringify(BRAINS)).replace("__NAME__", () => Bun.escapeHTML(PERSONA.name)), { headers: { "content-type": "text/html; charset=utf-8" } });
       if (!sameOrigin(req)) return h("forbidden", { status: 403 });
       if (!authorized(req, secret)) return h("unauthorized", { status: 401 });
       const session = (req.headers.get("x-agent-session") ?? "").slice(0, 64) || "default";

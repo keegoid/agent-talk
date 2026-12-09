@@ -40,7 +40,6 @@ const CODEX_MODEL = process.env.AGENT_TALK_CODEX_MODEL ?? "gpt-6.1-sol";
 const CODEX_EFFORT = process.env.AGENT_TALK_CODEX_EFFORT ?? "medium";          // voice wants an answer in seconds, not minutes
 /** Agents start in the first code folder; Codex may write only inside the code folders. */
 const AGENT_CWD = PERSONA.codeDirs[0] ?? HOME;   // unused unless codeDirsProblem() is null
-const CODEX_WRITE_DIRS = PERSONA.codeDirs.slice(1);
 const TURN_LIMIT_MS = Number(process.env.AGENT_TALK_TURN_LIMIT_MS ?? 10 * 60_000);
 
 /** Per phone session: the agent's own conversation id, so follow-ups continue the same thread. */
@@ -81,16 +80,15 @@ export function claudeArgs(instructions: string, resume?: string): string[] {
 /**
  * The argv for one Codex turn. The prompt goes on stdin ("-"), never argv. Sandbox and approvals are set on
  * every call, resume included, so the user's config.toml can never widen them: writes only inside the code
- * folders, no network for commands, never waits for an approval nobody can give.
+ * folders, no network for commands, never waits for an approval nobody can give. The working folder is the spawn
+ * cwd (the first code folder), and the writable roots are all of them, so no flag repeats those settings.
  */
 export function codexArgs(resume?: string): string[] {
   const roots = JSON.stringify(PERSONA.codeDirs);
   const common = ["--json", "--skip-git-repo-check", "-m", CODEX_MODEL, "-c", `model_reasoning_effort="${CODEX_EFFORT}"`,
     "-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="never"',
     "-c", "sandbox_workspace_write.network_access=false", "-c", `sandbox_workspace_write.writable_roots=${roots}`];
-  if (resume) return ["codex", "exec", "resume", ...common, resume, "-"];
-  return ["codex", "exec", ...common, "-s", "workspace-write", "-C", AGENT_CWD,
-    ...CODEX_WRITE_DIRS.flatMap(d => ["--add-dir", d]), "-"];
+  return resume ? ["codex", "exec", "resume", ...common, resume, "-"] : ["codex", "exec", ...common, "-"];
 }
 
 /** Claude Code stream-json lines → brain events. Exported for tests. */
@@ -197,7 +195,7 @@ function cliAgent(o: {
 }
 
 // ---- Hermes: the same agent as the Hermes CLI (tools, files, skills, memory) via its loopback API server.
-export const HERMES = process.env.AGENT_TALK_HERMES_URL ?? "http://127.0.0.1:8642";
+const HERMES = process.env.AGENT_TALK_HERMES_URL ?? "http://127.0.0.1:8642";
 /** Hermes's API key, read from its own .env at startup and never logged. */
 function hermesKey(): string | null {
   try { return readFileSync(join(HOME, ".hermes/.env"), "utf8").match(/^API_SERVER_KEY=(.+)$/m)?.[1]?.trim() ?? null; }
