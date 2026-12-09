@@ -155,6 +155,7 @@ function cliAgent(o: {
     label: o.label, offline: false,
     missing: () => Bun.which(o.bin) ? codeDirsProblem() : `${o.bin} is not installed (not on PATH)`,
     async *run(prompt, session, instructions, signal) {
+      if (signal.aborted) { yield { type: "done", text: "", stopped: true }; return; } // stopped before it started
       const key = `${o.bin}:${session}`;
       const p = Bun.spawn(o.argv(instructions, threads.get(key)), {
         cwd: AGENT_CWD, env: agentEnv(), stdin: new Blob([o.input(instructions, prompt)]), stdout: "pipe", stderr: "pipe" });

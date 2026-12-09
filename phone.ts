@@ -140,7 +140,7 @@ const WORK_INSTRUCTIONS =
   (PERSONA.workNotes ? " " + PERSONA.workNotes : "");
 const TALK_NOTE = "\n- In this mode you have no tools and cannot see files or run anything; if asked for real work, say to flip the switch to Work.";
 
-/** The work-mode run in progress, so the phone can stop it or answer its pending approval. */
+/** The turn in progress, from upload to reply, so the phone can stop it or answer its pending approval. */
 let current: { abort: AbortController; answer?: (choice: Approval) => Promise<boolean> } | null = null;
 
 
@@ -161,6 +161,9 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
   writeFileSync(src, audio);
   if (!(await decode(src, wav, demuxer))) { cleanup(); return new Response("could not read that audio", { status: 400 }); }
 
+  // Stoppable from the start: a hang-up during transcription must not go on to launch a run nobody hears.
+  const abort = new AbortController();
+  current = { abort };
   const history = historyFor(session);
   const enc = new TextEncoder();
   const secs = (t: number) => Number(((t - t0) / 1000).toFixed(2));
@@ -191,7 +194,7 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
         const tHeard = performance.now();
         send({ type: "heard", text: heard });
         console.log(`\nyou (${mode === "work" ? `work · ${brain}` : mode}):  ${heard}`);
-        if (!heard) { send({ type: "done" }); return; }
+        if (!heard || abort.signal.aborted) { send({ type: "done" }); return; }
         const speech = speechFilter();
         let reply = "", cued = false;
         const onTool = (tool: string, preview: string) => {
@@ -202,25 +205,26 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
 
         if (mode === "talk") {
           history.push({ role: "user", content: heard });
-          for await (const delta of await qwenStream(brainId, SYSTEM + TALK_NOTE, history)) speech.push(delta).forEach(say);
+          try {
+            for await (const delta of await qwenStream(brainId, SYSTEM + TALK_NOTE, history, abort.signal)) speech.push(delta).forEach(say);
+          } catch (e) { if (!abort.signal.aborted) throw e; }
           speech.flush().forEach(say);
           reply = speech.text.trim();
           history.push({ role: "assistant", content: reply });
         } else {
-          const abort = new AbortController();
-          current = { abort };
+          const run = current!;
           let failed = false, stopped = false;
           for await (const ev of BRAINS[brain].run(heard, session, WORK_INSTRUCTIONS, abort.signal)) {
             switch (ev.type) {
               case "delta": speech.push(ev.text).forEach(say); break;
               case "tool": onTool(ev.tool, ev.preview); break;
               case "approval":
-                current.answer = ev.answer;
+                run.answer = ev.answer;
                 send({ type: "approval", command: ev.command, description: ev.description });
                 console.log(`      ⏸ approval needed: ${ev.command}`);
                 cue(cues.approval, "I need your OK on your screen.");
                 break;
-              case "approval.settled": current.answer = undefined; send({ type: "approval.settled" }); break;
+              case "approval.settled": run.answer = undefined; send({ type: "approval.settled" }); break;
               case "done": failed = !!ev.failed; stopped = !!ev.stopped; reply = (ev.text || speech.text).trim(); break;
             }
           }
