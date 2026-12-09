@@ -234,8 +234,9 @@ function startClaude(key: string, instructions: string): LiveClaude {
       reader.cancel().catch(() => {});
     },
   };
-  // However it exits (ended, crashed), its idle timer and map entry go with it.
-  void proc.exited.then(() => { claudeProcs.delete(proc); s.end(); });
+  // However it exits (ended, crashed), its idle timer and map entry go with it; its stdout drains to the end, so a
+  // result written just before exiting is still read.
+  void proc.exited.then(() => { claudeProcs.delete(proc); clearTimeout(s.idle); if (liveClaude.get(key) === s) liveClaude.delete(key); });
   return s;
 }
 
