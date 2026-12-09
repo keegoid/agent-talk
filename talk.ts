@@ -67,7 +67,7 @@ You are talking out loud with ${PERSONA.user}, face to face. This is a spoken co
  * did nothing against a personality that brings things up unprompted: replaying one phone chat 3 times, 6 to 8 of 21
  * replies still ended fishing for a topic. Next to the turn, 0 of 21 did.
  */
-const PACING = `[Reply to what ${PERSONA.user} just said and end on a statement. No question at the end unless he invites one or you genuinely want to know something; never fish for a topic, a task, or what is really on his mind.]`;
+const PACING = `[Reply to what ${PERSONA.user} just said and end there. Do not ask, tell, or nudge him to say or do anything next (no "tell me...", no "let's get going", no "what's next") unless he invites it or you genuinely want to know something. Never fish for a topic, a task, or what is really on his mind.]`;
 
 export async function brainModel(): Promise<string> {
   const id = await servedModel(BRAIN);
@@ -179,7 +179,18 @@ export const clipSeconds = (c: Clip) => c.pcm.length / (2 * c.channels * c.rate)
  * finished, or at once if stop() cuts the sound or the player dies; it returns false when the clip did not play
  * out. The next play() after a stop opens a fresh player.
  */
-export function speaker() {
+/**
+ * sox reads its input a whole block at a time and waits for a block to fill: with its default 8 KB block, the last
+ * 276 ms of a reply sat unplayed ("tell me what you actually want to d"). A 1 KB block holds back at most 20 ms,
+ * and TAIL_PAD bytes of silence after each clip push even that through. Exported for tests.
+ */
+export const SOX_BUFFER = 1024;
+export const TAIL_PAD = 2 * SOX_BUFFER;
+export const playArgs = (c: { rate: number; channels: number }, src: string) =>
+  ["play", "-q", "--buffer", String(SOX_BUFFER), "-t", "raw", "-r", String(c.rate), "-e", "signed-integer", "-b", "16", "-c", String(c.channels), src];
+
+/** `argsFor` builds the player command; tests swap in one that writes to a file instead of the speakers. */
+export function speaker(argsFor: (c: Clip, src: string) => string[] = playArgs) {
   type Player = { proc: Bun.Subprocess<"ignore", "ignore", "pipe">; fifo: string; out: Promise<FileHandle>; writes: Promise<unknown>; opened: boolean };
   let p: Player | null = null, format = "", endsAt = 0;
   const waiting = new Set<(played: boolean) => void>();
@@ -197,7 +208,7 @@ export function speaker() {
     if (Bun.spawnSync(["mkfifo", "-m", "600", fifo]).exitCode !== 0) throw new Error(`speaker: mkfifo ${fifo} failed`);
     let proc: Player["proc"];
     try {
-      proc = Bun.spawn(["play", "-q", "-t", "raw", "-r", String(c.rate), "-e", "signed-integer", "-b", "16", "-c", String(c.channels), fifo],
+      proc = Bun.spawn(argsFor(c, fifo),
         { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
     } catch (e) { rmSync(fifo, { force: true }); throw e; }           // sox never started: nothing will open the FIFO
     const pl: Player = { proc, fifo, out: open(fifo, "w"), writes: Promise.resolve(), opened: false };
@@ -229,8 +240,12 @@ export function speaker() {
       const written = pl.writes.then(async () => {
         const fh = await pl.out;
         if (p !== pl) return false;                                     // stopped meanwhile: never touch the next player's schedule
-        clipEnd = endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
-        for (let off = 0; off < c.pcm.length;) off += (await fh.write(c.pcm, off)).bytesWritten;
+        // The pad pushes the clip's last block through; whole frames only, so the next clip stays aligned.
+        const frame = 2 * c.channels, pad = Math.ceil(TAIL_PAD / frame) * frame;
+        const pcm = new Uint8Array(c.pcm.length + pad);
+        pcm.set(c.pcm);
+        clipEnd = endsAt = Math.max(performance.now(), endsAt) + (pcm.length / (2 * c.channels * c.rate)) * 1000;
+        for (let off = 0; off < pcm.length;) off += (await fh.write(pcm, off)).bytesWritten;
         return true;
       }).catch(() => { if (p === pl) stop(); return false; });
       pl.writes = written;

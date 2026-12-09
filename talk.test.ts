@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { clipSeconds, synthesize, wavClip } from "./talk.ts";
 import { wavFile } from "./ptt.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -67,7 +70,7 @@ test("the speaker survives a pause between sentences (sox once took the pause as
   const s = speaker();
   const silent = (sec: number) => ({ rate: 24000, channels: 1, pcm: new Uint8Array(Math.round(24000 * 2 * sec)) });
   // Only players this test process started, so another sox on the machine cannot change the count.
-  const players = () => Bun.spawnSync(["pgrep", "-P", String(process.pid), "-f", "^play -q -t raw"]).stdout.toString().trim().split("\n").filter(Boolean);
+  const players = () => Bun.spawnSync(["pgrep", "-P", String(process.pid), "-f", "^play -q --buffer"]).stdout.toString().trim().split("\n").filter(Boolean);
   try {
     expect(await s.play(silent(0.2))).toBe(true);
     const first = players();
@@ -78,3 +81,25 @@ test("the speaker survives a pause between sentences (sox once took the pause as
     expect(players()).toEqual(first);                                // the same player played the next sentence
   } finally { s.stop(); }
 }, 10_000);
+
+test("the speaker plays every clip to its last sample, frame-aligned, even with an odd channel count", async () => {
+  const { speaker, playArgs, TAIL_PAD } = await import("./talk.ts");
+  const dir = mkdtempSync(join(tmpdir(), "at-tail-")), out = join(dir, "out.raw");
+  // The real speaker and its real writes, with sox sending raw audio to a file instead of the speakers.
+  const s = speaker((c, src) => ["sox", ...playArgs(c, src).slice(1), "-t", "raw", out]);
+  try {
+    for (const channels of [1, 3]) {
+      const frame = 2 * channels;
+      const clip = (byte: number) => ({ rate: 24000, channels, pcm: new Uint8Array(Math.floor(31_200 / frame) * frame).fill(byte) });
+      expect(await s.play(clip(7))).toBe(true);
+      expect(await s.play(clip(9))).toBe(true);
+      await Bun.sleep(300);
+      const got = new Uint8Array(await Bun.file(out).arrayBuffer());
+      const n = clip(7).pcm.length, pad = Math.ceil(TAIL_PAD / frame) * frame;
+      expect(got.length).toBeGreaterThanOrEqual(2 * n + pad);              // both clips came out, nothing held back
+      expect(got.subarray(0, n).every(b => b === 7)).toBe(true);          // first clip intact
+      expect(got.subarray(n + pad, 2 * n + pad).every(b => b === 9)).toBe(true); // second clip starts on a frame boundary
+      s.stop(); await Bun.sleep(100);
+    }
+  } finally { s.stop(); rmSync(dir, { recursive: true, force: true }); }
+}, 15_000);
