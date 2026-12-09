@@ -7,9 +7,9 @@
  *
  * Other fields already in persona.json (codeDirs, workNotes, catchphrase) are kept.
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { ADULT_PRESETS, PRESETS, STATE_DIR, presetText } from "./config.ts";
 
 const BRAIN = process.env.AGENT_TALK_BRAIN ?? "http://127.0.0.1:8000";
@@ -93,7 +93,9 @@ if (import.meta.main) {
   mkdirSync(dirname(FILE), { recursive: true, mode: 0o700 });
   // Written whole to a new owner-only file, then renamed into place: an interruption never leaves half a persona.
   // A symlinked persona.json is updated where it points; the temp file is created fresh ("wx"), never through a link.
-  const target = existsSync(FILE) && lstatSync(FILE).isSymbolicLink() ? realpathSync(FILE) : FILE;
+  const isLink = (() => { try { return lstatSync(FILE).isSymbolicLink(); } catch { return false; } })();
+  const target = isLink ? resolve(dirname(FILE), readlinkSync(FILE)) : FILE;   // even when the target does not exist yet
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
   const tmp = `${target}.${crypto.randomUUID()}.tmp`;
   writeFileSync(tmp, JSON.stringify(persona, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   renameSync(tmp, target);
