@@ -284,6 +284,8 @@ const hermes: Brain = {
           if (finished) return;
         }
       }
+      // The event stream ended without the run reporting its end: nobody can follow it now, so it is stopped too.
+      if (!signal.aborted) void stop();
       yield { type: "done", text: "", failed: !signal.aborted, stopped: signal.aborted };
     } finally {
       signal.removeEventListener("abort", onAbort);
