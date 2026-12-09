@@ -228,6 +228,7 @@ export function speaker() {
       let clipEnd = 0;
       const written = pl.writes.then(async () => {
         const fh = await pl.out;
+        if (p !== pl) return false;                                     // stopped meanwhile: never touch the next player's schedule
         clipEnd = endsAt = Math.max(performance.now(), endsAt) + clipSeconds(c) * 1000;
         for (let off = 0; off < c.pcm.length;) off += (await fh.write(c.pcm, off)).bytesWritten;
         return true;
