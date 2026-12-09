@@ -47,11 +47,22 @@ const arg = (k: string) => { const i = process.argv.indexOf(`--${k}`); const v =
 const flag = (k: string) => process.argv.includes(`--${k}`);
 const DRY = flag("dry-run");
 const ask = (q: string, fallback = "") => (flag("yes") ? fallback : (prompt(fallback ? `${q} [${fallback}]` : q) ?? "").trim() || fallback);
-/** Numbered options; returns the chosen index. The first option is the default. */
+/**
+ * Numbered options; returns the chosen index. Enter takes the first. Anything else that is not a listed number is
+ * asked again, never taken as a yes; with no input left at all, the last option (skip) is taken.
+ */
 function choose(q: string, options: string[]): number {
   console.log(`\n${q}\n${options.map((o, i) => `  ${i + 1}. ${o}`).join("\n")}`);
-  const pick = Number(ask("Choose", "1"));
-  return Number.isInteger(pick) && pick >= 1 && pick <= options.length ? pick - 1 : 0;
+  if (flag("yes")) return options.length - 1;
+  for (;;) {
+    const raw = prompt("Choose [1]");
+    if (raw === null) return options.length - 1;
+    const t = raw.trim();
+    if (t === "") return 0;
+    const n = Number(t);
+    if (Number.isInteger(n) && n >= 1 && n <= options.length) return n - 1;
+    console.log(`  Type a number from 1 to ${options.length}, or press Enter for 1.`);
+  }
 }
 const up = (url: string) => fetch(url, { signal: AbortSignal.timeout(3000) }).then(r => r.ok, () => false);
 
@@ -84,7 +95,11 @@ export function plistXml(label: string, cmd: string[], log: string): string {
 async function launchAgent(name: string, cmd: string[]): Promise<boolean> {
   const label = `com.agent-talk.${name}`, plist = join(HOME, "Library/LaunchAgents", `${label}.plist`), log = join(STATE_DIR, "logs", `${name}.log`);
   console.log(`  writes ${plist} (logs: ${log})`);
-  if (DRY) { console.log(`  $ launchctl bootstrap gui/$UID ${plist}`); return true; }
+  if (DRY) {
+    console.log(plistXml(label, cmd, log).replace(/^/gm, "    "));
+    console.log(`  $ launchctl bootout gui/$UID/${label}    (replaces an older copy, if any)\n  $ launchctl bootstrap gui/$UID ${plist}`);
+    return true;
+  }
   mkdirSync(dirname(log), { recursive: true, mode: 0o700 });
   mkdirSync(dirname(plist), { recursive: true });
   writeFileSync(plist, plistXml(label, cmd, log));
@@ -297,7 +312,10 @@ if (import.meta.main) {
     console.log("\nSome pieces are still missing (above). Run setup again once they are in place, or check with: bun setup.ts --check");
     process.exit(1);
   }
-  if (!DRY && !flag("yes") && ask("\nRun a spoken self-test now? (y/n)", "y").toLowerCase().startsWith("y"))
-    await run(["bun", join(HERE, "talk.ts"), "--selftest"]);
+  if (!DRY && !flag("yes") && ask("\nRun a spoken self-test now? (y/n)", "y").toLowerCase().startsWith("y")
+    && !(await run(["bun", join(HERE, "talk.ts"), "--selftest"]))) {
+    console.log("\nThe self-test failed (above). Fix what it names, then run: bun talk.ts --selftest");
+    process.exit(1);
+  }
   console.log("\nReady. Talk with: bun talk.ts   ·   from your phone: bun phone.ts   ·   change your agent: bun setup.ts --persona-only");
 }

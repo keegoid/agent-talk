@@ -11,7 +11,15 @@ if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
   exit 1
 fi
 
+# --check, --dry-run and --yes never install anything, Bun included.
+safe=0
+for a in "$@"; do [[ "$a" == "--check" || "$a" == "--dry-run" || "$a" == "--yes" ]] && safe=1; done
+
 if ! command -v bun >/dev/null 2>&1; then
+  if [[ "$safe" -eq 1 ]]; then
+    echo "Bun is not installed (setup would offer: brew install oven-sh/bun/bun). Install it, then run ./setup.sh again." >&2
+    exit 1
+  fi
   if ! command -v brew >/dev/null 2>&1; then
     echo "agent-talk runs on Bun. Install Homebrew (https://brew.sh) or Bun (https://bun.sh), then run ./setup.sh again." >&2
     exit 1
@@ -21,5 +29,6 @@ if ! command -v bun >/dev/null 2>&1; then
   brew install oven-sh/bun/bun
 fi
 
+for a in "$@"; do [[ "$a" == "--check" || "$a" == "--dry-run" ]] && exec bun setup.ts "$@"; done
 bun install --frozen-lockfile >/dev/null
 exec bun setup.ts "$@"
