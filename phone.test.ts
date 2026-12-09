@@ -65,6 +65,15 @@ test("speech skips code and the identity line, speaks the 🗣️ line without i
   expect(f.text).toContain("🗣️ Assistant:");
 });
 
+test("a 🗣️ label split across deltas is dropped whole, never half spoken", () => {
+  const { speechFilter } = require("./talk.ts");
+  const f = speechFilter();
+  const said: string[] = [];
+  for (const d of ["Seventeen files in that repo. ", "🗣️ Ada on", " Codex: Mostly noise, ", "nothing to fix. "]) said.push(...f.push(d));
+  said.push(...f.flush());
+  expect(said).toEqual(["Seventeen files in that repo.", "Mostly noise, nothing to fix."]);
+});
+
 test("the speech queue sends the first sentence alone, then batches the rest, keeping cues in order", async () => {
   const { speechQueue } = require("./talk.ts");
   const calls: string[] = [];

@@ -196,9 +196,12 @@ export function forSpeech(text: string): string {
  * Turns a growing reply into speakable sentences: fenced code is never read aloud and the identity line is
  * dropped. 🗣️ marks what is meant to be heard, so its text is spoken without the marker or its "Name:" label.
  */
-/** Drops the 🗣️ marker and the speaker label after it ("🗣️ Ada: Done." → " Done."), keeping the words. */
+/**
+ * Drops the 🗣️ marker and the speaker label after it ("🗣️ Ada: Done." → " Done."), keeping the words. A label
+ * holds no sentence punctuation, so a label still streaming in is never cut and spoken before its colon arrives.
+ */
 export function unmarkSpoken(text: string): string {
-  return text.replace(/🗣️?\s*(?:\p{L}[\p{L}\p{N} .'-]{0,40}:\s)?/gu, " ");
+  return text.replace(/🗣️?\s*(?:\p{L}[\p{L}\p{N} '-]{0,40}:\s)?/gu, " ");
 }
 
 export function speechFilter() {
