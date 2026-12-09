@@ -24,7 +24,7 @@ import {
   type Turn,
 } from "./talk.ts";
 import { HOME, PERSONA, STATE_DIR } from "./config.ts";
-import { BRAINS, brainMissing, isBrain, readLines, runAgent, type BrainId } from "./brains.ts";
+import { BRAINS, isBrain, type Approval, type BrainId } from "./brains.ts";
 
 const PORT = Number(process.env.AGENT_TALK_PHONE_PORT ?? 8443);
 const CA_PORT = Number(process.env.AGENT_TALK_CA_PORT ?? 8080);
@@ -130,8 +130,7 @@ function historyFor(id: string): Turn[] {
 }
 let turns = 0, busy = false;
 
-// ---- Work mode: the same Hermes agent as the CLI (tools, files, skills, memory) via its loopback API server.
-export const HERMES = process.env.AGENT_TALK_HERMES_URL ?? "http://127.0.0.1:8642";
+// ---- Work mode: a brain with tools (brains.ts) does the work; these are its spoken-turn rules.
 const WORK_INSTRUCTIONS =
   `This turn is spoken aloud to ${PERSONA.user} through a phone, so the reply is heard instead of read. ` +
   `Do the real work with your tools as usual. Anything about this Mac (paths, the working directory, files, processes, time, what is installed) you check with a tool before answering, never from memory or a guess; this is a Mac, and home is ${HOME}. Then answer in one to three short, plain spoken sentences with the result: ` +
@@ -141,31 +140,14 @@ const WORK_INSTRUCTIONS =
   (PERSONA.workNotes ? " " + PERSONA.workNotes : "");
 const TALK_NOTE = "\n- In this mode you have no tools and cannot see files or run anything; if asked for real work, say to flip the switch to Work.";
 
-/** Hermes's API key, read from its own .env at startup and never logged. */
-function hermesKey(): string | null {
-  try { return readFileSync(join(HOME, ".hermes/.env"), "utf8").match(/^API_SERVER_KEY=(.+)$/m)?.[1].trim() ?? null; }
-  catch { return null; }
-}
-const HERMES_KEY = hermesKey();
-const hermesHeaders = () => ({ authorization: `Bearer ${HERMES_KEY}`, "content-type": "application/json" });
-
-/** The gateway auto-exits when idle; wake it on demand. */
-async function ensureHermes(): Promise<boolean> {
-  const up = async () => { try { return (await fetch(`${HERMES}/health`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; } };
-  if (await up()) return true;
-  const p = Bun.spawn(["hermes", "gateway", "ensure", "--json", "--timeout", "60"], { stdout: "ignore", stderr: "ignore" });
-  await p.exited;
-  return up();
-}
-
-/** What the agent is doing right now in work mode, so the phone can approve or stop it (a Hermes run or a CLI agent). */
-let current: { runId?: string; abort?: AbortController; approval?: { prompt_id: string; execution_generation: number } } | null = null;
+/** The work-mode run in progress, so the phone can stop it or answer its pending approval. */
+let current: { abort: AbortController; answer?: (choice: Approval) => Promise<boolean> } | null = null;
 
 
 /** One spoken turn: phone audio in, NDJSON out (heard, tool/approval notes, audio per sentence in order, reply). */
 async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", earsId: string, brainId: string,
   cues: { busy: string; approval: string }, brain: BrainId = "hermes"): Promise<Response> {
-  const missing = mode === "work" ? brainMissing(brain) : null;
+  const missing = mode === "work" ? BRAINS[brain].missing() : null;
   if (missing) return new Response(missing, { status: 503 });
   const demuxer = demuxerFor(audio);
   if (!demuxer) return new Response("unsupported audio", { status: 415 });
@@ -183,8 +165,8 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
   const enc = new TextEncoder();
   const secs = (t: number) => Number(((t - t0) / 1000).toFixed(2));
   const body = new ReadableStream({
-    // The phone hung up or lost Wi-Fi: stop the Hermes run so it does not keep working unseen.
-    cancel() { if (current) void stop(); },
+    // The phone hung up or lost Wi-Fi: stop the run so it does not keep working unseen.
+    cancel() { if (current) stop(); },
     async start(ctl) {
       const send = (o: object) => { try { ctl.enqueue(enc.encode(JSON.stringify(o) + "\n")); } catch { /* phone went away */ } };
       // One voice model, as few calls as possible (each call can shift the voice slightly), sent the moment ready.
@@ -224,51 +206,25 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
           speech.flush().forEach(say);
           reply = speech.text.trim();
           history.push({ role: "assistant", content: reply });
-        } else if (brain !== "hermes") {
-          // Claude Code or Codex: the same spoken-turn rules, their own tools and permissions.
+        } else {
           const abort = new AbortController();
           current = { abort };
-          let failed = false;
-          for await (const ev of runAgent(brain, heard, session, WORK_INSTRUCTIONS, abort.signal)) {
-            if (ev.type === "delta") speech.push(ev.text).forEach(say);
-            else if (ev.type === "tool") onTool(ev.tool, ev.preview);
-            else { failed = !!ev.failed; reply = (ev.text || speech.text).trim(); }
-          }
-          if (!reply) reply = speech.text.trim() || (abort.signal.aborted ? "Stopped." : failed ? "That run failed." : "");
-        } else {
-          if (!HERMES_KEY) throw new Error("API_SERVER_KEY missing from ~/.hermes/.env");
-          if (!(await ensureHermes())) throw new Error("Hermes gateway did not come up");
-          const r = await fetch(`${HERMES}/v1/runs`, { method: "POST", headers: hermesHeaders(),
-            body: JSON.stringify({ input: heard, session_id: `agent-talk-phone-${session}`, instructions: WORK_INSTRUCTIONS }) });
-          if (!r.ok) throw new Error(`hermes runs ${r.status}: ${await r.text()}`);
-          const { run_id } = await r.json() as { run_id: string };
-          current = { runId: run_id };
-          const ev = await fetch(`${HERMES}/v1/runs/${run_id}/events`, { headers: hermesHeaders() });
-          if (!ev.ok || !ev.body) throw new Error(`hermes events ${ev.status}`);
-          const reader = ev.body.pipeThrough(new TextDecoderStream()).getReader();
-          let ended = false;
-          for await (const line of readLines(reader)) {
-            if (!line.startsWith("data:")) continue;
-            let d: any; try { d = JSON.parse(line.slice(5)); } catch { continue; }
-            switch (d.event) {
-              case "message.delta": speech.push(String(d.delta ?? "")).forEach(say); break;
-              case "tool.started": onTool(String(d.tool), String(d.preview ?? "")); break;
-              case "approval.request":
-                current = { runId: run_id, approval: { prompt_id: d.prompt_id, execution_generation: d.execution_generation } };
-                send({ type: "approval", command: String(d.command ?? "").slice(0, 400), description: d.description ?? "" });
-                console.log(`      ⏸ approval needed: ${d.command}`);
+          let failed = false, stopped = false;
+          for await (const ev of BRAINS[brain].run(heard, session, WORK_INSTRUCTIONS, abort.signal)) {
+            switch (ev.type) {
+              case "delta": speech.push(ev.text).forEach(say); break;
+              case "tool": onTool(ev.tool, ev.preview); break;
+              case "approval":
+                current.answer = ev.answer;
+                send({ type: "approval", command: ev.command, description: ev.description });
+                console.log(`      ⏸ approval needed: ${ev.command}`);
                 cue(cues.approval, "I need your OK on your screen.");
                 break;
-              case "approval.settled": if (current) current.approval = undefined; send({ type: "approval.settled" }); break;
-              case "run.completed": reply = String(d.output ?? speech.text).trim(); ended = true; break;
-              case "run.failed": case "run.cancelled": case "run.error":
-                reply = speech.text.trim() || (d.event === "run.cancelled" ? "Stopped." : "That run failed.");
-                if (d.event !== "run.cancelled") console.error(`hermes: ${JSON.stringify(d).slice(0, 300)}`);
-                ended = true; break;
+              case "approval.settled": current.answer = undefined; send({ type: "approval.settled" }); break;
+              case "done": failed = !!ev.failed; stopped = !!ev.stopped; reply = (ev.text || speech.text).trim(); break;
             }
-            if (ended) break;
           }
-          try { await reader.cancel(); } catch { /* closed */ }
+          if (!reply) reply = speech.text.trim() || (stopped || abort.signal.aborted ? "Stopped." : failed ? "That run failed." : "");
         }
         if (mode === "work") {
           speech.flush().forEach(say);
@@ -295,20 +251,18 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
 /** The phone answers a pending approval; only allow-once or deny, never a standing grant. */
 async function approve(choice: string): Promise<Response> {
   if (choice !== "once" && choice !== "deny") return new Response("bad choice", { status: 400 });
-  const a = current?.approval;
-  if (!current?.runId || !a) return new Response("nothing waiting", { status: 409 });
-  const r = await fetch(`${HERMES}/v1/runs/${current.runId}/approval`, { method: "POST", headers: hermesHeaders(),
-    body: JSON.stringify({ request_id: a.prompt_id, execution_generation: a.execution_generation, choice }) });
-  console.log(`      ${choice === "once" ? "✔ allowed once" : "✖ denied"} from the phone (${r.status})`);
-  return new Response(r.ok ? "ok" : "refused", { status: r.ok ? 200 : 409 });
+  const answer = current?.answer;
+  if (!answer) return new Response("nothing waiting", { status: 409 });
+  const ok = await answer(choice).catch(() => false);
+  console.log(`      ${choice === "once" ? "✔ allowed once" : "✖ denied"} from the phone${ok ? "" : " (refused)"}`);
+  return new Response(ok ? "ok" : "refused", { status: ok ? 200 : 409 });
 }
 
-async function stop(): Promise<Response> {
+function stop(): Response {
   if (!current) return new Response("nothing running", { status: 409 });
-  if (current.abort) { current.abort.abort(); console.log("      ■ stop requested from the phone"); return new Response("stopping"); }
-  const r = await fetch(`${HERMES}/v1/runs/${current.runId}/stop`, { method: "POST", headers: hermesHeaders() });
-  console.log(`      ■ stop requested from the phone (${r.status})`);
-  return new Response(r.ok ? "stopping" : "refused", { status: r.ok ? 200 : 409 });
+  current.abort.abort();
+  console.log("      ■ stop requested from the phone");
+  return new Response("stopping");
 }
 
 const SECURITY_HEADERS = {
@@ -508,7 +462,7 @@ if (import.meta.main) {
   console.log(`  ${voiceNote}`);
   // Short spoken cues, made once, so work mode never sits silent while tools run or an approval waits.
   const cues = { busy: (await synthesize("One sec.", 0)).path, approval: (await synthesize("I need your OK on your screen.", 0)).path };
-  if (!HERMES_KEY) console.log("  work mode is off: add API_SERVER_KEY to ~/.hermes/.env");
+  for (const [id, b] of Object.entries(BRAINS)) { const why = b.missing(); if (why) console.log(`  ${id} brain is off: ${why}`); }
   const setup = process.argv.includes("--setup");
 
   Bun.serve({
@@ -527,7 +481,7 @@ if (import.meta.main) {
         const { choice } = await req.json().catch(() => ({})) as { choice?: string };
         const r = await approve(String(choice)); return h(await r.text(), { status: r.status });
       }
-      if (pathname === "/stop" && req.method === "POST") { const r = await stop(); return h(await r.text(), { status: r.status }); }
+      if (pathname === "/stop" && req.method === "POST") { const r = stop(); return h(await r.text(), { status: r.status }); }
       if (pathname === "/turn" && req.method === "POST") {
         if (Number(req.headers.get("content-length") ?? 0) > MAX_UPLOAD) return h("too large", { status: 413 });
         const audio = new Uint8Array(await req.arrayBuffer());
