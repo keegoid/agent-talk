@@ -93,8 +93,12 @@ if (import.meta.main) {
   mkdirSync(dirname(FILE), { recursive: true, mode: 0o700 });
   // Written whole to a new owner-only file, then renamed into place: an interruption never leaves half a persona.
   // A symlinked persona.json is updated where it points; the temp file is created fresh ("wx"), never through a link.
-  const isLink = (() => { try { return lstatSync(FILE).isSymbolicLink(); } catch { return false; } })();
-  const target = isLink ? resolve(dirname(FILE), readlinkSync(FILE)) : FILE;   // even when the target does not exist yet
+  const isLink = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
+  let target = FILE;                                   // follow the whole chain, even to a target that does not exist yet
+  for (let hops = 0; isLink(target); hops++) {
+    if (hops >= 40) { console.error(`${FILE}: too many symbolic links`); process.exit(1); }
+    target = resolve(dirname(target), readlinkSync(target));
+  }
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
   const tmp = `${target}.${crypto.randomUUID()}.tmp`;
   writeFileSync(tmp, JSON.stringify(persona, null, 2) + "\n", { mode: 0o600, flag: "wx" });
