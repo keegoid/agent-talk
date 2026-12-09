@@ -129,7 +129,7 @@ export async function decode(audio: Uint8Array, demuxer: string): Promise<Uint8A
     console.error(`decode: ${e}`);
     return null;
   } finally {
-    if (src) rmSync(src, { force: true });
+    if (src) try { rmSync(src, { force: true }); } catch (e) { console.error(`decode cleanup: ${e}`); } // never blocks the next turn
   }
 }
 
