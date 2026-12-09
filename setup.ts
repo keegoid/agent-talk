@@ -7,7 +7,7 @@
  *
  * Other fields already in persona.json (codeDirs, workNotes, catchphrase) are kept.
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ADULT_PRESETS, PRESETS, STATE_DIR, presetText } from "./config.ts";
@@ -100,6 +100,7 @@ if (import.meta.main) {
     // A symlinked persona.json is written through the link, so the operating system follows the whole chain
     // exactly as every other reader of it does; no path is worked out by hand.
     writeFileSync(FILE, json, { mode: 0o600 });
+    chmodSync(FILE, 0o600);                              // mode only applies to a new file; chmod follows the link
   } else {
     // A plain file is written whole to a fresh owner-only file ("wx": never through a planted link), then renamed
     // into place, so an interruption never leaves half a persona.
