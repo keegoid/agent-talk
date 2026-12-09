@@ -323,8 +323,9 @@ export async function qwenStream(model: string, system: string, history: Turn[],
  */
 export async function synthesizeReply(text: string): Promise<{ wav: Uint8Array; ms: number }> {
   try { return await synthesize(text); } catch (e) {
-    // Only agent-voice's refusal of a bad sample (502) is worth splitting; a dead mouth or a bad request fails at once.
-    if (!String(e).includes("mouth 502")) throw e;
+    // Only agent-voice's refusal of a bad sample ("suspiciously short/long audio", a 502) is worth splitting; a dead
+    // mouth, a gateway error or a bad request fails at once rather than multiplying calls.
+    if (!/mouth 502: .*suspiciously (short|long)/.test(String(e))) throw e;
     const [done, rest] = cutSentences(text + " ");
     const parts = [...done, rest].map(s => s.trim()).filter(Boolean);
     if (parts.length < 2) throw e;

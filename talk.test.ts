@@ -132,7 +132,12 @@ test("the fallback keeps the sentences that work, and never splits a reply the m
   expect(clipSeconds(wavClip(r.wav))).toBeCloseTo(1.0, 2);             // two of three sentences, not silence
 
   calls.length = 0;
-  globalThis.fetch = (async () => { calls.push("x"); return new Response("bad voice", { status: 400 }); }) as typeof fetch;
+  globalThis.fetch = (async () => { calls.push("x"); return new Response("bad voice", { status: 400 }); }) as unknown as typeof fetch;
   await expect(synthesizeReply("The rain came down hard. The roof held. Nobody slept.")).rejects.toThrow("mouth 400");
   expect(calls).toHaveLength(1);                                          // not a refused sample: no split, no extra calls
+
+  calls.length = 0;
+  globalThis.fetch = (async () => { calls.push("x"); return new Response("Bad Gateway", { status: 502 }); }) as unknown as typeof fetch;
+  await expect(synthesizeReply("The rain came down hard. The roof held. Nobody slept.")).rejects.toThrow("mouth 502");
+  expect(calls).toHaveLength(2);                                          // a gateway 502 is retried once, never split
 });
