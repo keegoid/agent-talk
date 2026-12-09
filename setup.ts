@@ -67,10 +67,11 @@ function choose(q: string, options: string[]): number {
 const up = (url: string) => fetch(url, { signal: AbortSignal.timeout(3000) }).then(r => r.ok, () => false);
 /** The port a server URL names (its scheme's default when none is written). */
 const portOf = (url: string) => { const u = new URL(url); return Number(u.port || (u.protocol === "https:" ? 443 : 80)); };
-/** The installers below serve on this Mac at a fixed port; true when the URL agent-talk will use is that one. */
-const isLocal = (url: string, port: number) => { const u = new URL(url); return ["127.0.0.1", "localhost"].includes(u.hostname) && portOf(url) === port; };
+/** The installers below serve plain HTTP on this Mac; true when the URL agent-talk will use is one they can serve. */
+const servable = (url: string) => { const u = new URL(url); return u.protocol === "http:" && ["127.0.0.1", "localhost"].includes(u.hostname); };
+const isLocal = (url: string, port: number) => servable(url) && portOf(url) === port;
 const elsewhere = (what: string, url: string, port: number) =>
-  console.log(`\n${what} is set to ${url}, but setup's installer serves 127.0.0.1:${port}. Start yours at ${url}, or unset the variable.`);
+  console.log(`\n${what} is set to ${url}, but setup's installer serves plain http://127.0.0.1:${port}. Start yours at ${url}, or unset the variable.`);
 
 /** Runs a command with its output on screen, or only shows it under --dry-run. True when it succeeded. */
 async function run(cmd: string[], opts: { cwd?: string } = {}): Promise<boolean> {
@@ -193,8 +194,7 @@ const PIECES: Piece[] = [
     hint: `vllm-mlx serve ${SOURCES.brainModel} --port ${portOf(BRAIN)} ${SOURCES.brainArgs.join(" ")}`,
     ok: () => up(`${BRAIN}/v1/models`),
     async fix() {
-      const host = new URL(BRAIN).hostname;
-      if (!["127.0.0.1", "localhost"].includes(host)) return elsewhere("AGENT_TALK_BRAIN", BRAIN, portOf(BRAIN));
+      if (!servable(BRAIN)) return elsewhere("AGENT_TALK_BRAIN", BRAIN, portOf(BRAIN));
       const gb = Math.round(totalmem() / 2 ** 30), enough = gb >= SOURCES.brainMemoryGB;
       console.log(`\nThe brain is not running. This Mac has ${gb} GB of memory; the recommended local brain wants ${SOURCES.brainMemoryGB} GB or more.`);
       const install = `Install vllm-mlx and serve ${SOURCES.brainModel} (about 20 GB), kept running in the background`;
@@ -317,7 +317,10 @@ if (import.meta.main) {
     await p.fix();
   }
 
-  if (!(await setupPersona())) process.exit(1);
+  // A re-run keeps the agent you already have unless you ask to change it (bun setup.ts --persona-only does too).
+  const existing = existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : null;
+  const keep = existing && !ask(`\nKeep your agent (${existing.name ?? "?"}, ${typeof existing.personality === "string" ? existing.personality : "your own personality"})? Enter keeps it, or type "change"`, "keep").toLowerCase().startsWith("c");
+  if (!keep && !(await setupPersona())) process.exit(1);
 
   const ready = (await status()).every(s => s.ok);
   if (!ready) {
