@@ -24,14 +24,30 @@ import { BRAINS, isBrain, readLines, type BrainId } from "./brains.ts";
 import { HOME, PERSONA, STATE_DIR, personalityText } from "./config.ts";
 import { openKeys, openMic, peak, wavFile } from "./ptt.ts";
 
-export const EARS = process.env.AGENT_TALK_EARS ?? "http://127.0.0.1:8890";
+const EARS = process.env.AGENT_TALK_EARS ?? "http://127.0.0.1:8890";
 export const BRAIN = process.env.AGENT_TALK_BRAIN ?? "http://127.0.0.1:8000";
-export const MOUTH = process.env.AGENT_TALK_MOUTH ?? "http://127.0.0.1:8880";
+const MOUTH = process.env.AGENT_TALK_MOUTH ?? "http://127.0.0.1:8880";
 export const WORK = mkdtempSync(join(tmpdir(), "agent-talk-"));
 // Recordings and replies are private: remove them when the process ends, Ctrl-C included.
 process.on("exit", () => rmSync(WORK, { recursive: true, force: true }));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
-export function earsModel(): string {
+/**
+ * The model a server is running, from its /v1/models: the entry marked loaded when the server marks them (mlx-vlm
+ * lists every cached model), else the first. Null when it lists none.
+ */
+async function servedModel(base: string): Promise<string | null> {
+  const { data = [] } = await (await fetch(`${base}/v1/models`, { signal: AbortSignal.timeout(5000) })).json() as { data?: { id: string; loaded?: boolean }[] };
+  const marked = data.some(m => "loaded" in m);
+  return (marked ? data.find(m => m.loaded === true) : data[0])?.id ?? null;
+}
+
+/** The ears model, as the ears server reports it; the local Hugging Face snapshot only when it reports none loaded. */
+export async function earsModel(): Promise<string> {
+  // A listing that fails or is not JSON (an older server, a proxy page) falls back to the snapshot too.
+  return (await servedModel(EARS).catch(() => null)) ?? earsSnapshot();
+}
+
+function earsSnapshot(): string {
   const root = join(HOME, ".cache/huggingface/hub/models--LiquidAI--LFM3-Omni-2B-MLX-4bit/snapshots");
   const snap = existsSync(root) ? readdirSync(root).filter(n => !n.startsWith(".")).sort()[0] : undefined;
   if (!snap) throw new Error(`no ears model in ${root}: run ./serve-ears.sh once to download it`);
@@ -46,8 +62,9 @@ You are talking out loud with ${PERSONA.user}, face to face. This is a spoken co
 - No identity line and no closer line here; just talk.`;
 
 export async function brainModel(): Promise<string> {
-  const r = await fetch(`${BRAIN}/v1/models`);
-  return (await r.json()).data[0].id;
+  const id = await servedModel(BRAIN);
+  if (!id) throw new Error(`the brain at ${BRAIN} lists no model`);
+  return id;
 }
 
 /** Speech to text from WAV bytes, kept in memory: recordings never touch the disk. */
@@ -71,7 +88,7 @@ export async function transcribe(wav: Uint8Array, model: string): Promise<string
 /**
  * The persona's voice: an agent-voice VoiceDesign voice, designed from its description on every call.
  */
-export const VOICE_NAME = process.env.AGENT_TALK_VOICE ?? PERSONA.voice;
+const VOICE_NAME = process.env.AGENT_TALK_VOICE ?? PERSONA.voice;
 /** Whether agent-voice knows the persona's voice, as one line for the startup log. */
 export async function checkVoice(): Promise<string> {
   try {
@@ -439,7 +456,7 @@ if (import.meta.main) {
     if (why) { console.error(`--brain ${MAC_BRAIN}: ${why}`); process.exit(1); }
     console.log(`brain: ${BRAINS[MAC_BRAIN].label}${BRAINS[MAC_BRAIN].offline ? "" : " (cloud; ears and mouth stay on this Mac)"}`);
   }
-  const earsId = earsModel();
+  const earsId = await earsModel();
   const brainId = await brainModel();
   if (process.argv.includes("--selftest")) {
     const aiff = join(WORK, "q.aiff"), wav = join(WORK, "q.wav");

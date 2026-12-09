@@ -35,7 +35,7 @@ export type Persona = {
 
 const expand = (p: string) => (p === "~" ? HOME : p.startsWith("~/") ? join(HOME, p.slice(2)) : p);
 
-export function loadPersona(file = process.env.AGENT_TALK_PERSONA ?? join(STATE_DIR, "persona.json")): Persona {
+function loadPersona(file = process.env.AGENT_TALK_PERSONA ?? join(STATE_DIR, "persona.json")): Persona {
   let raw: Partial<Persona> = {};
   if (existsSync(file)) raw = JSON.parse(readFileSync(file, "utf8"));
   const name = String(raw.name ?? "Assistant");
