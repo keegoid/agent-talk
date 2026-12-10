@@ -219,9 +219,12 @@ const PIECES: Piece[] = [
   },
 ];
 
-async function voices(): Promise<string[]> {
-  try { return ((await (await fetch(`${MOUTH}/v1/health`, { signal: AbortSignal.timeout(3000) })).json()) as { voices?: string[] }).voices ?? []; }
-  catch { return []; }
+/** agent-voice's voices and the voice it speaks by default (its own default-voice setting). */
+async function voices(): Promise<{ have: string[]; preferred?: string }> {
+  try {
+    const h = (await (await fetch(`${MOUTH}/v1/health`, { signal: AbortSignal.timeout(3000) })).json()) as { voices?: string[]; default_voice?: string };
+    return { have: h.voices ?? [], preferred: h.default_voice };
+  } catch { return { have: [] }; }
 }
 
 /** The preset introduces itself in two sentences, spoken in the chosen voice. Needs the brain and the mouth. */
@@ -250,8 +253,8 @@ async function setupPersona(): Promise<boolean> {
   const user = arg("user") ?? ask("And what should it call you?", old.user ?? "");
   if (!user) { console.error("A name for you is needed, so the agent knows who it is talking with."); return false; }
 
-  const have = await voices();
-  let voice = arg("voice") ?? old.voice ?? have[0] ?? "fig_warm_deadpan";
+  const { have, preferred } = await voices();
+  let voice = arg("voice") ?? old.voice ?? [preferred, "fig_warm_deadpan"].find((v) => v && have.includes(v)) ?? have[0] ?? "fig_warm_deadpan";
   if (!arg("voice") && have.length) {
     console.log(`\nVoices in agent-voice:\n${have.map((v, i) => `  ${i + 1}. ${v}`).join("\n")}`);
     const pick = ask("Voice (number or name)", voice);
