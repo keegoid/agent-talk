@@ -85,6 +85,6 @@ test("model text is printed without terminal control sequences", () => {
 });
 
 test("setup imports nothing that traps Ctrl-C: a JS SIGINT handler cannot run while prompt() blocks", () => {
-  const r = Bun.spawnSync(["bun", "-e", 'await import("./setup.ts"); console.log(process.listenerCount("SIGINT"))'], { cwd: import.meta.dir, env: { ...process.env, AGENT_TALK_HOME: "/nonexistent-agent-talk" } });
+  const r = Bun.spawnSync([process.execPath, "-e", 'await import("./setup.ts"); console.log(process.listenerCount("SIGINT"))'], { cwd: import.meta.dir, env: { ...process.env, AGENT_TALK_HOME: "/nonexistent-agent-talk" } });
   expect(r.stdout.toString().trim().split("\n").at(-1)).toBe("0");
 });
