@@ -254,7 +254,7 @@ async function setupPersona(): Promise<boolean> {
   if (!user) { console.error("A name for you is needed, so the agent knows who it is talking with."); return false; }
 
   const { have, preferred } = await voices();
-  let voice = arg("voice") ?? old.voice ?? (preferred && have.includes(preferred) ? preferred : "fig_warm_deadpan");
+  let voice = arg("voice") ?? old.voice ?? [preferred, "fig_warm_deadpan"].find((v) => v && have.includes(v)) ?? have[0] ?? "fig_warm_deadpan";
   if (!arg("voice") && have.length) {
     console.log(`\nVoices in agent-voice:\n${have.map((v, i) => `  ${i + 1}. ${v}`).join("\n")}`);
     const pick = ask("Voice (number or name)", voice);
