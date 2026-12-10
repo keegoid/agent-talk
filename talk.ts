@@ -22,7 +22,7 @@ import { open, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAINS, isBrain, readLines, type BrainId } from "./brains.ts";
-import { HOME, PERSONA, STATE_DIR, personalityText } from "./config.ts";
+import { HOME, PERSONA, STATE_DIR, personalityText, type Persona } from "./config.ts";
 import { openKeys, openMic, peak, wavFile } from "./ptt.ts";
 
 const EARS = process.env.AGENT_TALK_EARS ?? "http://127.0.0.1:8890";
@@ -55,12 +55,16 @@ function earsSnapshot(): string {
   return join(root, snap) + "/";
 }
 
-export const SYSTEM = `${personalityText()}
+/** The live system prompt for a persona; setup's personality preview uses the same one, so it hears what talk will say. */
+export const systemFor = (p: Persona = PERSONA): string => `${personalityText(p)}
 
-You are talking out loud with ${PERSONA.user}, face to face. This is a spoken conversation:
+You are talking out loud with ${p.user}, face to face. This is a spoken conversation:
 - Answer in one to three short sentences unless asked for more.
 - Plain speech only: no markdown, lists, emoji, code, or stage directions.
+- Your voice is picked separately and can sound like anyone, so never call yourself a guy, girl, man, woman, or any other gendered word.
 - No identity line and no closer line here; just talk.`;
+
+export const SYSTEM = systemFor();
 
 /**
  * Rides on the newest turn of each Talk request (never stored in the history). The same words in the system prompt
