@@ -314,7 +314,7 @@ test("the picker lists the presets and the persona's own Hermes personality, not
   } finally { rmSync(fake, { recursive: true, force: true }); }
 });
 
-test("a --yes switch prints no voice menu even when the mouth lists voices; an interactive run does", () => {
+test("a --yes switch prints no voice menu even when the mouth lists voices; an interactive run does", async () => {
   const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
   const { tmpdir } = require("node:os");
   const { join } = require("node:path");
@@ -324,10 +324,15 @@ test("a --yes switch prints no voice menu even when the mouth lists voices; an i
     const file = join(dir, "persona.json");
     writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "alpha_voice", personality: "guide" }));
     const env = { ...process.env, AGENT_TALK_PERSONA: file, AGENT_TALK_HOME: join(dir, "state"), AGENT_TALK_MOUTH: `http://127.0.0.1:${mouth.port}` };
-    const quiet = Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--yes", "--dry-run", "--personality", "companion"], { env }).stdout.toString();
+    // Async spawns: a synchronous one would block this process, and the mock mouth here could never answer.
+    const out = async (args: string[], input = "") => {
+      const p = Bun.spawn(["bun", join(import.meta.dir, "setup.ts"), ...args], { env, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" });
+      const text = await new Response(p.stdout).text(); await p.exited; return text;
+    };
+    const quiet = await out(["--persona-only", "--yes", "--dry-run", "--personality", "companion"]);
     expect(quiet).not.toContain("Voices in agent-voice");
     expect(quiet).toContain('"personality":"companion"');
-    const menu = Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--dry-run"], { env, stdin: new Blob(["\n\n\nn\n\n"]) }).stdout.toString();
+    const menu = await out(["--persona-only", "--dry-run"], "\n\n\nn\n\n");
     expect(menu).toContain("2. beta_voice");
   } finally { mouth.stop(true); rmSync(dir, { recursive: true, force: true }); }
 });
