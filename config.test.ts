@@ -60,4 +60,5 @@ test("each preset has a fixed sample line: names filled in, no gendered words, n
     expect(line).not.toMatch(/^\W*(fuck|shit|hell)\b/i);
   }
   expect(sampleLine("companion", "{user}bot", "Sam")).toContain("I'm {user}bot");
+  expect(sampleLine("toString", "Ada", "Sam")).toBe("I'm Ada.");
 });

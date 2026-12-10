@@ -48,7 +48,7 @@ export const SAMPLES: Record<string, string> = {
 
 /** A preset's sample line with the names filled in, in one pass so a name containing {user} stays literal. */
 export const sampleLine = (preset: string, name: string, user: string): string =>
-  (SAMPLES[preset] ?? "I'm {name}.").replace(/\{(name|user)\}/g, (_, k: string) => (k === "name" ? name : user));
+  (Object.hasOwn(SAMPLES, preset) ? SAMPLES[preset]! : "I'm {name}.").replace(/\{(name|user)\}/g, (_, k: string) => (k === "name" ? name : user));
 
 /** What gets installed or started, in one place so the README and the prompts agree. Exported for tests. */
 export const SOURCES = {
