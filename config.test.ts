@@ -215,7 +215,10 @@ test("a profile may not point its home at the default install's state", () => {
   const { join } = require("node:path");
   const dir = mkdtempSync(join(tmpdir(), "agent-talk-default-"));
   try {
-    for (const home of ["~/.agent-talk", "~/.agent-talk/", join(homedir(), ".agent-talk"), "~"]) {
+    const { existsSync, symlinkSync } = require("node:fs");
+    const homes = ["~/.agent-talk", "~/.agent-talk/", join(homedir(), ".agent-talk"), "~"];
+    if (existsSync(join(homedir(), ".agent-talk"))) { symlinkSync(join(homedir(), ".agent-talk"), join(dir, "alias")); homes.push("alias"); }
+    for (const home of homes) {
       writeFileSync(join(dir, "persona.json"), JSON.stringify({ home }));
       expect(plan(["--profile", dir, "phone"], {}).error).toContain("default install's state");
     }
