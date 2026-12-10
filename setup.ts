@@ -16,7 +16,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { ADULT_PRESETS, DEFAULT_PRESET, PERSONA, PRESETS, STATE_DIR } from "./config.ts";
-import { brainModel, qwenStream, systemFor } from "./talk.ts";
+import { brainModel, qwenStream, systemFor } from "./brain.ts";
 
 // Without a trailing slash, so "${BRAIN}/v1/models" is always one slash.
 const base = (v: string | undefined, d: string) => (v ?? d).replace(/\/+$/, "");
