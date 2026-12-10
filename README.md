@@ -125,7 +125,7 @@ agent-talk already tells the brain the conversation is spoken, lets you set the 
 ```
 
 - `voice` names an agent-voice voice. At startup agent-talk checks it against the voices `http://127.0.0.1:8880/v1/health` lists.
-- `personality` is a shipped personality's name, your own text, or `{ "hermes": "<key>" }` to read `agent.personalities.<key>` from `~/.hermes/config.yaml` (the picker lists these as `hermes:<key>`). A key that Hermes on this machine lacks falls back to `blackmarket` with a warning. Work mode with Hermes speaks as Hermes's own `display.personality`; startup notes it when that differs.
+- `personality` is a shipped personality's name, your own text, or `{ "hermes": "<key>" }` to read `agent.personalities.<key>` from `~/.hermes/config.yaml` (the picker lists these as `hermes:<key>`; a bare name such as `teacher` always means the preset, so a Hermes personality with the same name needs its `hermes:` prefix). A key that Hermes on this machine lacks falls back to `blackmarket` with a warning. Work mode with Hermes speaks as Hermes's own `display.personality`; startup notes it when that differs.
 - `codeDirs` is where Work-mode agents start and the only place Codex may write. Leave it out if you only use Talk mode.
 - `workNotes` is extra context for Work mode, for example names speech-to-text tends to mangle.
 - `home` (optional) is this persona's state folder: phone certificate, token, cues, logs. Default `~/.agent-talk`.

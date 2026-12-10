@@ -346,3 +346,19 @@ test("the old preset name guide still loads, as teacher", () => {
   expect(personalityText({ ...base, personality: "guide" })).toBe(presetText("teacher", base));
   expect(personaLine({ ...base, personality: "guide" })).toBe("persona: Ada · teacher");
 });
+
+test("a persona file still saying guide opens the picker on teacher, and Enter saves teacher", () => {
+  const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agent-talk-legacy-"));
+  try {
+    const file = join(dir, "persona.json");
+    writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: "guide" }));
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--dry-run"],
+      { stdin: new Blob(["\n\nn\n\n"]), env: { ...process.env, AGENT_TALK_PERSONA: file, AGENT_TALK_HOME: join(dir, "state"), AGENT_TALK_MOUTH: "http://127.0.0.1:9" } }).stdout.toString();
+    expect(r).toContain("Personality (number or name) [teacher]");
+    expect(r).not.toContain("Enter keeps your own");                                              // not mistaken for custom text
+    expect(r).toContain('"personality":"teacher"');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
