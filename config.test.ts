@@ -1,7 +1,7 @@
 import { expect, test, afterEach } from "bun:test";
 import { ADULT_PRESETS, DEFAULT_PRESET, PRESETS, personalityText, presetText } from "./config.ts";
 import { DESCRIPTIONS, plistXml, previewText, printable } from "./setup.ts";
-import { systemFor } from "./talk.ts";
+import { systemFor } from "./brain.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,4 +82,9 @@ test("the preview asks the brain with the chosen preset's live prompt, and refus
 
 test("model text is printed without terminal control sequences", () => {
   expect(printable("hi\u001b[2J\u001b]0;x\u0007 there\u009b")).toBe("hi [2J ]0;x  there ");
+});
+
+test("setup imports nothing that traps Ctrl-C: a JS SIGINT handler cannot run while prompt() blocks", () => {
+  const r = Bun.spawnSync(["bun", "-e", 'await import("./setup.ts"); console.log(process.listenerCount("SIGINT"))'], { cwd: import.meta.dir, env: { ...process.env, AGENT_TALK_HOME: "/nonexistent-agent-talk" } });
+  expect(r.stdout.toString().trim().split("\n").at(-1)).toBe("0");
 });

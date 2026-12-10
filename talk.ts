@@ -22,26 +22,17 @@ import { open, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAINS, isBrain, readLines, type BrainId } from "./brains.ts";
-import { HOME, PERSONA, STATE_DIR, personalityText, type Persona } from "./config.ts";
+import { BRAIN, brainModel, deltas, qwenStream, servedModel, systemFor, type Turn } from "./brain.ts";
+import { HOME, PERSONA, STATE_DIR } from "./config.ts";
+export { BRAIN, brainModel, deltas, qwenStream, systemFor, type Turn };
 import { openKeys, openMic, peak, wavFile } from "./ptt.ts";
 
 const EARS = process.env.AGENT_TALK_EARS ?? "http://127.0.0.1:8890";
-export const BRAIN = process.env.AGENT_TALK_BRAIN ?? "http://127.0.0.1:8000";
 const MOUTH = process.env.AGENT_TALK_MOUTH ?? "http://127.0.0.1:8880";
 export const WORK = mkdtempSync(join(tmpdir(), "agent-talk-"));
 // Recordings and replies are private: remove them when the process ends, Ctrl-C included.
 process.on("exit", () => rmSync(WORK, { recursive: true, force: true }));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
-/**
- * The model a server is running, from its /v1/models: the entry marked loaded when the server marks them (mlx-vlm
- * lists every cached model), else the first. Null when it lists none.
- */
-async function servedModel(base: string): Promise<string | null> {
-  const { data = [] } = await (await fetch(`${base}/v1/models`, { signal: AbortSignal.timeout(5000) })).json() as { data?: { id: string; loaded?: boolean }[] };
-  const marked = data.some(m => "loaded" in m);
-  return (marked ? data.find(m => m.loaded === true) : data[0])?.id ?? null;
-}
-
 /** The ears model, as the ears server reports it; the local Hugging Face snapshot only when it reports none loaded. */
 export async function earsModel(): Promise<string> {
   // A listing that fails or is not JSON (an older server, a proxy page) falls back to the snapshot too.
@@ -55,29 +46,8 @@ function earsSnapshot(): string {
   return join(root, snap) + "/";
 }
 
-/** The live system prompt for a persona; setup's personality preview uses the same one, so it hears what talk will say. */
-export const systemFor = (p: Persona = PERSONA): string => `${personalityText(p)}
-
-You are talking out loud with ${p.user}, face to face. This is a spoken conversation:
-- Answer in one to three short sentences unless asked for more.
-- Plain speech only: no markdown, lists, emoji, code, or stage directions.
-- Your voice is picked separately and can sound like anyone, so never call yourself a guy, girl, man, woman, or any other gendered word.
-- No identity line and no closer line here; just talk.`;
-
 export const SYSTEM = systemFor();
 
-/**
- * Rides on the newest turn of each Talk request (never stored in the history). The same words in the system prompt
- * did nothing against a personality that brings things up unprompted: replaying one phone chat 3 times, 6 to 8 of 21
- * replies still ended fishing for a topic. Next to the turn, 0 of 21 did.
- */
-const PACING = `[Reply to what ${PERSONA.user} just said and end there. Do not ask, tell, or nudge him to say or do anything next (no "tell me...", no "let's get going", no "what's next") unless he invites it or you genuinely want to know something. Never fish for a topic, a task, or what is really on his mind.]`;
-
-export async function brainModel(): Promise<string> {
-  const id = await servedModel(BRAIN);
-  if (!id) throw new Error(`the brain at ${BRAIN} lists no model`);
-  return id;
-}
 
 /** Speech to text from WAV bytes, kept in memory: recordings never touch the disk. */
 export async function transcribe(wav: Uint8Array, model: string): Promise<string> {
@@ -289,36 +259,6 @@ export function cutSentences(buffer: string): [string[], string] {
   return [out, rest];
 }
 
-/** Text deltas from an OpenAI-style SSE stream; bad lines skipped. */
-export async function* deltas(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-  for await (const line of readLines(body.pipeThrough(new TextDecoderStream()).getReader())) {
-    if (!line.startsWith("data: ") || line.includes("[DONE]")) continue;
-    try {
-      const d = JSON.parse(line.slice(6)).choices?.[0]?.delta?.content;
-      if (d) yield String(d);
-    } catch { /* a malformed event is skipped, never fatal */ }
-  }
-}
-
-export type Turn = { role: "user" | "assistant"; content: string };
-
-/** One streamed reply from the local Qwen, given the last 20 turns; the pacing note rides on the newest one. */
-export async function qwenStream(model: string, system: string, history: Turn[], signal?: AbortSignal): Promise<AsyncGenerator<string>> {
-  const recent = history.slice(-20);
-  const last = recent.at(-1);
-  const turns = last?.role === "user" ? [...recent.slice(0, -1), { role: "user", content: `${last.content}\n\n${PACING}` }] : recent;
-  const r = await fetch(`${BRAIN}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      model, stream: true, temperature: 0.8, max_tokens: 400,
-      messages: [{ role: "system", content: system }, ...turns],
-    }),
-    signal,
-  });
-  if (!r.ok || !r.body) throw new Error(`brain ${r.status}`);
-  return deltas(r.body);
-}
 
 /**
  * A whole reply in one voice call. A long single call is occasionally refused (agent-voice judged a 57-word
