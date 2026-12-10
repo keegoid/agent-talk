@@ -1,6 +1,6 @@
 import { expect, test, afterEach } from "bun:test";
 import { ADULT_PRESETS, DEFAULT_PRESET, PRESETS, personalityText, presetText } from "./config.ts";
-import { DESCRIPTIONS, plistXml, previewText } from "./setup.ts";
+import { DESCRIPTIONS, plistXml, previewText, printable } from "./setup.ts";
 import { systemFor } from "./talk.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -78,4 +78,8 @@ test("the preview asks the brain with the chosen preset's live prompt, and refus
   expect(system.startsWith(presetText("guide", { name: "Ada", user: "Sam", adult: false }))).toBe(true);
   reply = "";
   await expect(previewText("companion", "Ada", "Sam", "v", false)).rejects.toThrow("empty reply");
+});
+
+test("model text is printed without terminal control sequences", () => {
+  expect(printable("hi\u001b[2J\u001b]0;x\u0007 there\u009b")).toBe("hi [2J ]0;x  there ");
 });
