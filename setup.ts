@@ -7,7 +7,7 @@
  *   bun setup.ts                the same, once Bun is installed; safe to re-run, it only fixes what is missing
  *   bun setup.ts --check        report each piece and exit (non-zero if one is missing)
  *   bun setup.ts --dry-run      show what each option would run, without running it
- *   bun setup.ts --persona-only [--name Ada --user Sam --personality guide|hermes:<key> --voice fig_warm_deadpan --adult --yes]
+ *   bun setup.ts --persona-only [--name Ada --user Sam --personality teacher|hermes:<key> --voice fig_warm_deadpan --adult --yes]
  *
  * Nothing large is installed without asking. --yes takes the persona defaults and skips missing pieces.
  * Other fields already in persona.json (codeDirs, workNotes, catchphrase) are kept.
@@ -15,7 +15,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
-import { ADULT_PRESETS, DEFAULT_PRESET, PERSONA, PERSONA_FILE, PRESETS, STATE_DIR, hermesPersonalities } from "./config.ts";
+import { ADULT_PRESETS, DEFAULT_PRESET, PERSONA, PERSONA_FILE, PRESETS, STATE_DIR, canonicalPreset, hermesPersonalities } from "./config.ts";
 import { brainModel, qwenStream, systemFor } from "./brain.ts";
 import { synthesizeReply } from "./mouth.ts";   // not talk.ts: that one traps Ctrl-C, and setup must not
 
@@ -32,7 +32,7 @@ const HOME = homedir();
 export const DESCRIPTIONS: Record<string, string> = {
   companion: "dry, warm, opinionated, good company",
   blackmarket: "battered black-market tech, proud of its dents, swears for punch",
-  guide: "calm, patient teacher; clear explanations, no swearing",
+  teacher: "calm, patient teacher; clear explanations, no swearing",
   unfiltered: "adults only: no filter, dark humor, explicit content when you want it",
 };
 
@@ -236,7 +236,7 @@ async function voices(): Promise<{ have: string[]; preferred?: string }> {
 /** Model text made safe to print: control characters (escape sequences included) become spaces. */
 export const printable = (t: string): string => t.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 
-/** A listed choice ("guide" or "hermes:<key>") as a persona's personality value. */
+/** A listed choice ("teacher" or "hermes:<key>") as a persona's personality value. */
 export const asPersonality = (choice: string): string | { hermes: string } => (choice.startsWith("hermes:") ? { hermes: choice.slice(7) } : choice);
 
 export async function previewText(preset: string, name: string, user: string, voice: string, adult: boolean): Promise<string> {
@@ -290,7 +290,7 @@ async function setupPersona(): Promise<boolean> {
   const width = Math.max(12, ...choices.map(p => label(p).length));
   const about = (p: string) => p.startsWith("hermes:") ? `your own, from Hermes${hermes.includes(p) ? "" : " (missing on this Mac)"} (current)`
     : `${DESCRIPTIONS[p] ?? ""}${p === DEFAULT_PRESET ? " (the default)" : ""}`;
-  if (!flag("yes")) {   // a menu only when someone will pick; `persona guide` just switches
+  if (!flag("yes")) {   // a menu only when someone will pick; `persona teacher` just switches
     console.log(`\nPersonalities:\n${choices.map((p, i) => `  ${i + 1}. ${label(p).padEnd(width)} ${about(p)}`).join("\n")}`);
     if (hermes.some(h => h !== oldHermes)) console.log("  Or type hermes:<name> for another personality from ~/.hermes/config.yaml.");
   }
@@ -303,12 +303,13 @@ async function setupPersona(): Promise<boolean> {
     }
   }
   // Your own text is kept unless you pick a listed one; a Hermes key shows as hermes:<key>.
-  const custom = typeof old.personality === "string" && !PRESETS.includes(old.personality);
+  const custom = typeof old.personality === "string" && !PRESETS.includes(canonicalPreset(old.personality));
   // A listed Hermes personality defaults to its menu number: its bare name could also be a preset's or a number.
-  const current = custom ? "keep" : (oldHermes ? String(choices.indexOf(oldHermes) + 1) : null) ?? (typeof old.personality === "string" ? old.personality : DEFAULT_PRESET);
+  const current = custom ? "keep" : (oldHermes ? String(choices.indexOf(oldHermes) + 1) : null) ?? (typeof old.personality === "string" ? canonicalPreset(old.personality) : DEFAULT_PRESET);
   const pickP = arg("personality") ?? ask(custom ? "Personality (number or name; Enter keeps your own)" : "Personality (number or name)", current);
   // A number, then a preset or hermes:<key> as typed, then a listed Hermes one by its shown name.
-  const picked = choices[Number(pickP) - 1] ?? (PRESETS.includes(pickP) || pickP.startsWith("hermes:") ? pickP : choices.find(c => label(c) === pickP) ?? pickP);
+  const preset = canonicalPreset(pickP);   // an old name like "guide" picks its preset ("teacher")
+  const picked = choices[Number(pickP) - 1] ?? (PRESETS.includes(preset) ? preset : pickP.startsWith("hermes:") ? pickP : choices.find(c => label(c) === pickP) ?? pickP);
   let personality: string | { hermes: string };
   if (pickP === "keep" && custom) personality = old.personality;
   // Keeping the persona's own Hermes personality is always allowed, even where this machine's Hermes lacks it

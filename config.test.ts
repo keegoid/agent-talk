@@ -11,7 +11,7 @@ const ada = { name: "Ada", user: "Sam", adult: false };
 test("the shipped personalities: the default first, each described in the picker, placeholders filled in", () => {
   expect(DEFAULT_PRESET).toBe("blackmarket");
   expect(PRESETS[0]).toBe(DEFAULT_PRESET);
-  expect(PRESETS).toEqual(expect.arrayContaining(["companion", "blackmarket", "guide", "unfiltered"]));
+  expect(PRESETS).toEqual(expect.arrayContaining(["companion", "blackmarket", "teacher", "unfiltered"]));
   for (const p of PRESETS) {
     expect(DESCRIPTIONS[p]).toBeTruthy();
     if (ADULT_PRESETS.has(p)) continue;
@@ -28,7 +28,7 @@ test("the adults-only personality needs an explicit adult flag", () => {
 
 test("a persona's personality may name a preset, or be its own text", () => {
   const base = { ...ada, voice: "v", catchphrase: "", codeDirs: [], workNotes: "" };
-  expect(personalityText({ ...base, personality: "guide" })).toContain("calm, patient");
+  expect(personalityText({ ...base, personality: "teacher" })).toContain("calm, patient");
   expect(personalityText({ ...base, personality: "You are Ada, a pirate." })).toBe("You are Ada, a pirate.");
 });
 
@@ -72,8 +72,8 @@ test("the preview asks the brain with the chosen preset's live prompt, and refus
     system = JSON.parse(String(init?.body)).messages[0].content;
     return sse(reply);
   }) as typeof fetch;
-  expect(await previewText("guide", "Ada", "Sam", "v", false)).toBe("I'm Ada. Still running.");
-  expect(system.startsWith(presetText("guide", { name: "Ada", user: "Sam", adult: false }))).toBe(true);
+  expect(await previewText("teacher", "Ada", "Sam", "v", false)).toBe("I'm Ada. Still running.");
+  expect(system.startsWith(presetText("teacher", { name: "Ada", user: "Sam", adult: false }))).toBe(true);
   reply = "";
   await expect(previewText("companion", "Ada", "Sam", "v", false)).rejects.toThrow("empty reply");
 });
@@ -90,7 +90,7 @@ test("setup imports nothing that traps Ctrl-C: a JS SIGINT handler cannot run wh
 test("the startup persona line names the persona and the personality it picked", () => {
   const { personaLine } = require("./config.ts");
   const base = { name: "Ada", user: "Sam", voice: "v", adult: true, catchphrase: "", codeDirs: [], workNotes: "" };
-  expect(personaLine({ ...base, personality: "guide" })).toBe("persona: Ada · guide");
+  expect(personaLine({ ...base, personality: "teacher" })).toBe("persona: Ada · teacher");
   const cfg = { agent: { personalities: { my_persona: "You are Fig." } } };
   expect(personaLine({ ...base, personality: { hermes: "my_persona" } }, cfg)).toBe("persona: Ada · my_persona (from Hermes)");
   expect(personaLine({ ...base, personality: { hermes: "gone" } }, cfg)).toBe('persona: Ada · blackmarket (Hermes has no "gone")');
@@ -108,9 +108,9 @@ test("the Hermes note shows only when Work mode would speak as a different perso
   const base = { name: "Ada", user: "Sam", voice: "v", adult: false, catchphrase: "", codeDirs: [], workNotes: "" };
   const cfg = { display: { personality: "my_persona" } };
   expect(hermesMismatch({ ...base, personality: { hermes: "my_persona" } }, cfg)).toBeNull();
-  expect(hermesMismatch({ ...base, personality: "guide" }, cfg)).toContain('"my_persona"');
-  expect(hermesMismatch({ ...base, personality: "guide" }, { display: { personality: "none" } })).toBeNull();
-  expect(hermesMismatch({ ...base, personality: "guide" }, null)).toBeNull();
+  expect(hermesMismatch({ ...base, personality: "teacher" }, cfg)).toContain('"my_persona"');
+  expect(hermesMismatch({ ...base, personality: "teacher" }, { display: { personality: "none" } })).toBeNull();
+  expect(hermesMismatch({ ...base, personality: "teacher" }, null)).toBeNull();
 });
 
 test("a profile's persona.json names its own state folder, and AGENT_TALK_HOME still wins", () => {
@@ -148,7 +148,7 @@ test("agent-talk maps each command to its script, and a profile to its persona f
     expect(plan(["persona", "--help"], {}).error).toContain("usage");                     // help, never an interactive run
     expect(plan(["talk", "-h"], {}).error).toContain("usage");
     expect(plan(["persona", "--profile", "--help"], {}).error).toContain("usage");          // not taken as the folder
-    expect(plan([], {}).error).toContain("blackmarket, companion, guide, unfiltered, or hermes:<name>");
+    expect(plan([], {}).error).toContain("blackmarket, companion, teacher, unfiltered, or hermes:<name>");
     expect(plan(["dance"], {}).error).toContain('unknown command "dance"');
     expect(plan(["--profile", join(dir, "nope"), "talk"], {}).error).toContain("profile folder not found");
     expect(plan(["--profile"], {}).error).toContain("needs a folder");
@@ -189,7 +189,7 @@ test("the picker lists only Hermes personalities that load, and previews them as
   expect(hermesPersonalities({ agent: { personalities: { good: "You are good.", blank: "  ", obj: { a: 1 }, num: 3 } } })).toEqual(["good"]);
   expect(hermesPersonalities(null)).toEqual([]);
   expect(asPersonality("hermes:good")).toEqual({ hermes: "good" });
-  expect(asPersonality("guide")).toBe("guide");
+  expect(asPersonality("teacher")).toBe("teacher");
 });
 
 test("a profile must name its own state folder, and a relative one is from the persona file, not the launch folder", () => {
@@ -300,13 +300,14 @@ test("the picker lists the presets and the persona's own Hermes personality, not
     expect(run("--personality", "mine").stdout.toString()).toContain('"personality":{"hermes":"mine"}'); // by its shown name
     expect(run("--personality", "hermes:pirate").stdout.toString()).toContain('"personality":{"hermes":"pirate"}'); // unlisted, typed
     // A Hermes personality named like a preset, or like a menu number, is still kept on Enter.
-    writeFileSync(join(fake, ".hermes", "config.yaml"), "agent:\n  personalities:\n    guide: Mine.\n    \"2\": Two.\n");
-    for (const key of ["guide", "2"]) {
+    writeFileSync(join(fake, ".hermes", "config.yaml"), "agent:\n  personalities:\n    teacher: Mine.\n    \"2\": Two.\n");
+    for (const key of ["teacher", "2"]) {
       writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: { hermes: key } }));
       expect(run().stdout.toString()).toContain(`"personality":{"hermes":"${key}"}`);
     }
-    expect(run("--personality", "guide").stdout.toString()).toContain('"personality":"guide"');          // a typed preset name is the preset
-    writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: "guide" }));
+    expect(run("--personality", "teacher").stdout.toString()).toContain('"personality":"teacher"');
+    expect(run("--personality", "guide").stdout.toString()).toContain('"personality":"teacher"');        // the old name saves the new one          // a typed preset name is the preset
+    writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: "teacher" }));
     const plain = Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--dry-run"],
       { stdin: new Blob(["\n\nn\n\n"]), env: { ...process.env, HOME: fake, AGENT_TALK_PERSONA: file, AGENT_TALK_HOME: join(fake, "state"), AGENT_TALK_MOUTH: "http://127.0.0.1:9" } }).stdout.toString();
     expect(plain).toContain("4. unfiltered");
@@ -322,7 +323,7 @@ test("a --yes switch prints no voice menu even when the mouth lists voices; an i
   const mouth = Bun.serve({ port: 0, fetch: () => Response.json({ voices: ["alpha_voice", "beta_voice"] }) });
   try {
     const file = join(dir, "persona.json");
-    writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "alpha_voice", personality: "guide" }));
+    writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "alpha_voice", personality: "teacher" }));
     const env = { ...process.env, AGENT_TALK_PERSONA: file, AGENT_TALK_HOME: join(dir, "state"), AGENT_TALK_MOUTH: `http://127.0.0.1:${mouth.port}` };
     // Async spawns: a synchronous one would block this process, and the mock mouth here could never answer.
     const out = async (args: string[], input = "") => {
@@ -335,4 +336,13 @@ test("a --yes switch prints no voice menu even when the mouth lists voices; an i
     const menu = await out(["--persona-only", "--dry-run"], "\n\n\nn\n\n");
     expect(menu).toContain("2. beta_voice");
   } finally { mouth.stop(true); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the old preset name guide still loads, as teacher", () => {
+  const { personalityText, presetText, personaLine, canonicalPreset } = require("./config.ts");
+  const base = { name: "Ada", user: "Sam", voice: "v", adult: false, catchphrase: "", codeDirs: [], workNotes: "" };
+  expect(canonicalPreset("guide")).toBe("teacher");
+  expect(canonicalPreset("toString")).toBe("toString");
+  expect(personalityText({ ...base, personality: "guide" })).toBe(presetText("teacher", base));
+  expect(personaLine({ ...base, personality: "guide" })).toBe("persona: Ada · teacher");
 });

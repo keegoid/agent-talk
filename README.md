@@ -99,7 +99,7 @@ Optional: [Work mode](#work-mode-a-brain-with-tools) and [the phone](#phone).
 
 ## Your persona
 
-Who is talking lives in `~/.agent-talk/persona.json` (fields in `config.ts`), so the code carries nothing personal. `agent-talk persona` (or `bun setup.ts --persona-only`) writes it for you, with a spoken preview of each personality; `agent-talk persona guide` switches the personality alone. Startup prints a `persona:` line under `voice:` so you can see which one loaded.
+Who is talking lives in `~/.agent-talk/persona.json` (fields in `config.ts`), so the code carries nothing personal. `agent-talk persona` (or `bun setup.ts --persona-only`) writes it for you, with a spoken preview of each personality; `agent-talk persona teacher` switches the personality alone. Startup prints a `persona:` line under `voice:` so you can see which one loaded.
 
 Four personalities ship in `personalities/`. Name one in `"personality"`:
 
@@ -107,7 +107,7 @@ Four personalities ship in `personalities/`. Name one in `"personality"`:
 |---|---|
 | `blackmarket` (default) | Battered black-market tech, proud of its dents, swears for punch |
 | `companion` | Dry, warm, opinionated, good company |
-| `guide` | Calm, patient teacher; clear explanations, no swearing |
+| `teacher` | Calm, patient teacher; clear explanations, no swearing (was `guide`, which still works) |
 | `unfiltered` | Adults only: no filter, dark humor, explicit content when you want it. Needs `"adult": true` |
 
 agent-talk already tells the brain the conversation is spoken, lets you set the pace, and speaks each reply in one steady voice, so a personality only has to say **who** it is. To write your own, put the text in `"personality"` instead of a name: temperament, how it talks, what it cares about, what it will not do. A few concrete sentences beat a list of adjectives:
@@ -137,7 +137,7 @@ A profile is a folder with a `persona.json` in it. Give it a `"home"` outside th
 ```bash
 agent-talk --profile ~/my-agent talk --brain hermes
 agent-talk --profile ~/my-agent phone
-agent-talk --profile ~/my-agent persona        # or: persona guide, persona hermes:noir
+agent-talk --profile ~/my-agent persona        # or: persona teacher, persona hermes:noir
 ```
 
 A deployment repo can ship a one-line launcher that calls `agent-talk --profile` on its own folder. The env vars still work: `AGENT_TALK_PERSONA` names the persona file, `AGENT_TALK_HOME` overrides its state folder.

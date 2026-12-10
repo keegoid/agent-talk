@@ -8,7 +8,7 @@
  *   "name": "Ada",                         the agent's spoken name                       (default "Assistant")
  *   "user": "Sam",                         who it is talking with                         (default "the user")
  *   "voice": "fig_warm_deadpan",           agent-voice voice                              (default "fig_warm_deadpan")
- *   "personality": "blackmarket",          a preset from personalities/ (blackmarket, companion, guide,
+ *   "personality": "blackmarket",          a preset from personalities/ (blackmarket, companion, teacher,
  *                                          unfiltered), your own text ("You are ..."), or { "hermes": "<key>" }
  *                                          to read agent.personalities.<key> from ~/.hermes/config.yaml (a key
  *                                          Hermes does not have falls back to the default, with a warning)
@@ -51,6 +51,10 @@ export type Persona = {
 
 /** The personality a persona gets when it names none; the picker lists it first. */
 export const DEFAULT_PRESET = "blackmarket";
+/** Old preset names that still work: "guide" read like a setup guide on the command line, so it is "teacher" now. */
+export const PRESET_ALIASES: Record<string, string> = { guide: "teacher" };
+/** A preset name with any old alias resolved; anything else is returned as given. */
+export const canonicalPreset = (name: string): string => (Object.hasOwn(PRESET_ALIASES, name) ? PRESET_ALIASES[name]! : name);
 
 function loadPersona(): Persona {
   const raw = RAW as Partial<Persona>;
@@ -59,7 +63,7 @@ function loadPersona(): Persona {
     name,
     user: String(raw.user ?? "the user"),
     voice: String(raw.voice ?? "fig_warm_deadpan"),
-    personality: raw.personality ?? DEFAULT_PRESET,
+    personality: typeof raw.personality === "string" ? canonicalPreset(raw.personality) : raw.personality ?? DEFAULT_PRESET,
     adult: raw.adult === true,
     catchphrase: String(raw.catchphrase ?? `${name} here.`),
     codeDirs: (Array.isArray(raw.codeDirs) ? raw.codeDirs : []).map(String).map(expand).map(d => resolve(d)),
@@ -78,6 +82,7 @@ export const PRESETS = readdirSync(PRESET_DIR).filter(f => f.endsWith(".md")).ma
 export const ADULT_PRESETS = new Set(["unfiltered"]);
 
 export function presetText(preset: string, p: Pick<Persona, "name" | "user" | "adult"> = PERSONA): string {
+  preset = canonicalPreset(preset);
   if (ADULT_PRESETS.has(preset) && !p.adult)
     throw new Error(`the "${preset}" personality is adults-only: add "adult": true to persona.json to use it`);
   return readFileSync(join(PRESET_DIR, `${preset}.md`), "utf8").replace(/\{(name|user)\}/g, (_, k: string) => (k === "name" ? p.name : p.user)); // one pass: names stay literal
@@ -103,7 +108,7 @@ export function hermesText(key: string, cfg: any = hermesConfig()): string | nul
 export function personaLine(p: Persona = PERSONA, cfg: any = hermesConfig()): string {
   const h = typeof p.personality === "object" ? p.personality.hermes : null;
   const pick = h !== null ? (hermesText(h, cfg) !== null ? `${h} (from Hermes)` : `${DEFAULT_PRESET} (Hermes has no "${h}")`)
-    : PRESETS.includes(p.personality as string) ? p.personality : "custom personality";
+    : PRESETS.includes(canonicalPreset(p.personality as string)) ? canonicalPreset(p.personality as string) : "custom personality";
   return `persona: ${p.name} · ${pick}`;
 }
 
@@ -120,7 +125,7 @@ export function hermesMismatch(p: Persona = PERSONA, cfg: any = hermesConfig()):
 
 /** The personality text: a preset, inline text, or read from Hermes so a Hermes user keeps one source of truth. */
 export function personalityText(p: Persona = PERSONA): string {
-  if (typeof p.personality === "string") return PRESETS.includes(p.personality) ? presetText(p.personality, p) : p.personality;
+  if (typeof p.personality === "string") return PRESETS.includes(canonicalPreset(p.personality)) ? presetText(p.personality, p) : p.personality;
   const key = p.personality.hermes;
   const text = hermesText(key);
   if (text !== null) return text;
