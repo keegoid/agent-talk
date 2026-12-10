@@ -7,7 +7,7 @@
  *   bun setup.ts                the same, once Bun is installed; safe to re-run, it only fixes what is missing
  *   bun setup.ts --check        report each piece and exit (non-zero if one is missing)
  *   bun setup.ts --dry-run      show what each option would run, without running it
- *   bun setup.ts --persona-only [--name Ada --user Sam --personality guide --voice fig_warm_deadpan --adult --yes]
+ *   bun setup.ts --persona-only [--name Ada --user Sam --personality guide|hermes:<key> --voice fig_warm_deadpan --adult --yes]
  *
  * Nothing large is installed without asking. --yes takes the persona defaults and skips missing pieces.
  * Other fields already in persona.json (codeDirs, workNotes, catchphrase) are kept.
@@ -15,7 +15,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
-import { ADULT_PRESETS, DEFAULT_PRESET, PERSONA, PRESETS, STATE_DIR } from "./config.ts";
+import { ADULT_PRESETS, DEFAULT_PRESET, PERSONA, PERSONA_FILE, PRESETS, STATE_DIR, hermesPersonalities } from "./config.ts";
 import { brainModel, qwenStream, systemFor } from "./brain.ts";
 
 // Without a trailing slash, so "${BRAIN}/v1/models" is always one slash.
@@ -23,7 +23,7 @@ const base = (v: string | undefined, d: string) => (v ?? d).replace(/\/+$/, "");
 const BRAIN = base(process.env.AGENT_TALK_BRAIN, "http://127.0.0.1:8000");
 const MOUTH = base(process.env.AGENT_TALK_MOUTH, "http://127.0.0.1:8880");
 const EARS = base(process.env.AGENT_TALK_EARS, "http://127.0.0.1:8890");
-const FILE = process.env.AGENT_TALK_PERSONA ?? join(STATE_DIR, "persona.json");
+const FILE = PERSONA_FILE;
 const HERE = import.meta.dir;
 const HOME = homedir();
 
@@ -275,7 +275,10 @@ async function setupPersona(): Promise<boolean> {
     console.error(`"${voice}" is not an agent-voice voice (it has: ${have.join(", ")}).`); return false;
   }
 
-  console.log(`\nPersonalities:\n${PRESETS.map((p, i) => `  ${i + 1}. ${p.padEnd(12)} ${DESCRIPTIONS[p] ?? ""}${p === DEFAULT_PRESET ? " (the default)" : ""}`).join("\n")}`);
+  // Hermes's own personalities are offered too, as hermes:<key>, so a Hermes user keeps one source of truth.
+  const hermes = hermesPersonalities().map(k => `hermes:${k}`);
+  const choices = [...PRESETS, ...hermes];
+  console.log(`\nPersonalities:\n${choices.map((p, i) => `  ${i + 1}. ${p.padEnd(12)} ${DESCRIPTIONS[p] ?? (p.startsWith("hermes:") ? "from Hermes (~/.hermes/config.yaml)" : "")}${p === DEFAULT_PRESET ? " (the default)" : ""}`).join("\n")}`);
   let adult = flag("adult") || old.adult === true;
   if (!flag("yes") && ask("Hear each one introduce itself first? (y/n)", "n").toLowerCase().startsWith("y")) {
     for (const p of PRESETS) {
@@ -283,14 +286,19 @@ async function setupPersona(): Promise<boolean> {
       try { await sample(p, name, user, voice, adult); } catch (e) { const empty = /empty reply/.test(String(e)); console.log(`  ${p}: no sample (${printable(String(e).slice(0, 80))})${empty ? "; try again" : "; the brain and the mouth must be running"}`); }
     }
   }
-  // A personality of your own (text, or a Hermes key) is kept unless you pick a shipped one.
-  const custom = old.personality !== undefined && !(typeof old.personality === "string" && PRESETS.includes(old.personality));
-  const current = custom ? "keep" : typeof old.personality === "string" ? old.personality : DEFAULT_PRESET;
+  // Your own text is kept unless you pick a listed one; a Hermes key shows as hermes:<key>.
+  const oldHermes = typeof old.personality === "object" && old.personality?.hermes ? `hermes:${old.personality.hermes}` : null;
+  const custom = typeof old.personality === "string" && !PRESETS.includes(old.personality);
+  const current = custom ? "keep" : oldHermes ?? (typeof old.personality === "string" ? old.personality : DEFAULT_PRESET);
   const pickP = arg("personality") ?? ask(custom ? "Personality (number or name; Enter keeps your own)" : "Personality (number or name)", current);
-  const personality = pickP === "keep" && custom ? old.personality : PRESETS[Number(pickP) - 1] ?? pickP;
-  if (typeof personality === "string" && !(pickP === "keep" && custom) && !PRESETS.includes(personality)) {
-    console.error(`No personality called "${personality}" (have: ${PRESETS.join(", ")}).`); return false;
-  }
+  const picked = choices[Number(pickP) - 1] ?? pickP;
+  let personality: string | { hermes: string };
+  if (pickP === "keep" && custom) personality = old.personality;
+  else if (picked.startsWith("hermes:")) {
+    if (!hermes.includes(picked)) { console.error(`Hermes has no personality "${picked.slice(7)}" (have: ${hermes.join(", ") || "none"}).`); return false; }
+    personality = { hermes: picked.slice(7) };
+  } else if (PRESETS.includes(picked)) personality = picked;
+  else { console.error(`No personality called "${picked}" (have: ${choices.join(", ")}).`); return false; }
   if (typeof personality === "string" && ADULT_PRESETS.has(personality) && !adult) {
     const ok = ask(`"${personality}" is adults-only and includes explicit content. Are you 18 or older and want it? (yes/no)`, "no");
     if (ok.toLowerCase() !== "yes") { console.error("Kept out: pick another personality, or run again and answer yes."); return false; }
@@ -314,7 +322,7 @@ async function setupPersona(): Promise<boolean> {
     writeFileSync(tmp, json, { mode: 0o600, flag: "wx" });
     renameSync(tmp, FILE);
   }
-  console.log(`\nSaved: ${name}, talking with ${user}, voice ${voice}, personality ${typeof personality === "string" ? personality : "your own (kept)"}.`);
+  console.log(`\nSaved: ${name}, talking with ${user}, voice ${voice}, personality ${typeof personality === "object" ? `hermes:${personality.hermes}` : pickP === "keep" && custom ? "your own (kept)" : personality}.`);
   return true;
 }
 

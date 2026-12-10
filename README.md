@@ -50,7 +50,7 @@ It checks each piece and, for anything missing, gives you options instead of gue
 
 It is safe to re-run: it only touches what is missing. `./setup.sh --check` reports each piece, `./setup.sh --dry-run` shows what every option would run, and `bun setup.ts --persona-only` changes just your agent. Background servers log to `~/.agent-talk/logs/`.
 
-Then talk: `bun talk.ts` at the Mac, or `bun phone.ts` for your phone.
+Then talk: `bun talk.ts` at the Mac, or `bun phone.ts` for your phone. Or run `bun link` once and use the one command from anywhere: `agent-talk talk`, `agent-talk phone`, `agent-talk persona`.
 
 <details>
 <summary>Doing it by hand instead</summary>
@@ -99,7 +99,7 @@ Optional: [Work mode](#work-mode-a-brain-with-tools) and [the phone](#phone).
 
 ## Your persona
 
-Who is talking lives in `~/.agent-talk/persona.json` (fields in `config.ts`), so the code carries nothing personal. `bun setup.ts` writes it for you; run it again any time to change your mind.
+Who is talking lives in `~/.agent-talk/persona.json` (fields in `config.ts`), so the code carries nothing personal. `agent-talk persona` (or `bun setup.ts --persona-only`) writes it for you, with a spoken preview of each personality; `agent-talk persona guide` switches the personality alone. Startup prints a `persona:` line under `voice:` so you can see which one loaded.
 
 Four personalities ship in `personalities/`. Name one in `"personality"`:
 
@@ -125,10 +125,22 @@ agent-talk already tells the brain the conversation is spoken, lets you set the 
 ```
 
 - `voice` names an agent-voice voice. At startup agent-talk checks it against the voices `http://127.0.0.1:8880/v1/health` lists.
-- `personality` is a shipped personality's name, your own text, or `{ "hermes": "<key>" }` to read `agent.personalities.<key>` from `~/.hermes/config.yaml`, so Hermes and Talk mode share one personality.
+- `personality` is a shipped personality's name, your own text, or `{ "hermes": "<key>" }` to read `agent.personalities.<key>` from `~/.hermes/config.yaml` (the picker lists these as `hermes:<key>`). A key that Hermes on this machine lacks falls back to `blackmarket` with a warning. Work mode with Hermes speaks as Hermes's own `display.personality`; startup notes it when that differs.
 - `codeDirs` is where Work-mode agents start and the only place Codex may write. Leave it out if you only use Talk mode.
 - `workNotes` is extra context for Work mode, for example names speech-to-text tends to mangle.
-- To keep a persona in a repo of its own, point at it: `AGENT_TALK_PERSONA=/path/persona.json`, and `AGENT_TALK_HOME=/path/state` for a separate state folder.
+- `home` (optional) is this persona's state folder: phone certificate, token, cues, logs. Default `~/.agent-talk`.
+
+### Profiles: a persona in a repo of its own
+
+A profile is a folder with a `persona.json` in it. Give it a `"home"` outside the repo (state holds keys and a token, so never commit it), then run any command against it:
+
+```bash
+agent-talk --profile ~/my-agent talk --brain hermes
+agent-talk --profile ~/my-agent phone
+agent-talk --profile ~/my-agent persona        # or: persona guide, persona hermes:noir
+```
+
+A deployment repo can ship a one-line launcher that calls `agent-talk --profile` on its own folder. The env vars still work: `AGENT_TALK_PERSONA` names the persona file, `AGENT_TALK_HOME` overrides its state folder.
 
 ## Work mode: a brain with tools
 
