@@ -232,12 +232,17 @@ async function voices(): Promise<{ have: string[]; preferred?: string }> {
  * The preset introduces itself, written live by the brain from the exact system prompt and call the talk loop uses
  * (systemFor + qwenStream), then spoken in the chosen voice: what you hear is what talk will sound like.
  */
-async function sample(preset: string, name: string, user: string, voice: string, adult: boolean): Promise<void> {
+export async function previewText(preset: string, name: string, user: string, voice: string, adult: boolean): Promise<string> {
   const system = systemFor({ ...PERSONA, name, user, voice, adult, personality: preset });
   let text = "";
   for await (const d of await qwenStream(await brainModel(), system, [{ role: "user", content: `Hi, I'm ${user}. Introduce yourself in two short sentences.` }])) text += d;
   text = text.trim();
   if (!text) throw new Error("the brain returned an empty reply");
+  return text;
+}
+
+async function sample(preset: string, name: string, user: string, voice: string, adult: boolean): Promise<void> {
+  const text = await previewText(preset, name, user, voice, adult);
   console.log(`  ${preset}: "${text}"`);
   const wav = await fetch(`${MOUTH}/v1/audio/speech`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(120_000),
     body: JSON.stringify({ model: "qwen3-tts", input: text, voice, response_format: "wav" }) });

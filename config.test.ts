@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
+import { expect, test, afterEach } from "bun:test";
 import { ADULT_PRESETS, DEFAULT_PRESET, PRESETS, personalityText, presetText } from "./config.ts";
-import { DESCRIPTIONS, plistXml } from "./setup.ts";
+import { DESCRIPTIONS, plistXml, previewText } from "./setup.ts";
 import { systemFor } from "./talk.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,7 +51,7 @@ test("setup's LaunchAgent is a valid plist, with odd characters in arguments esc
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the live prompt, which the setup preview also uses, never lets the model gender itself", () => {
+test("the live prompt, which the setup preview also uses, tells the model not to gender itself", () => {
   for (const p of PRESETS) {
     const sys = systemFor({ name: "Ada", user: "Sam", voice: "fig_warm_deadpan", personality: p, adult: true, catchphrase: "", codeDirs: [], workNotes: "" });
     expect(sys).toContain("You are talking out loud with Sam");
@@ -60,4 +60,22 @@ test("the live prompt, which the setup preview also uses, never lets the model g
   }
   const bm = systemFor({ name: "Ada", user: "Sam", voice: "v", personality: "blackmarket", adult: false, catchphrase: "", codeDirs: [], workNotes: "" });
   expect(bm).toMatch(/never as your opening word/);
+});
+
+const realFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = realFetch; });
+
+test("the preview asks the brain with the chosen preset's live prompt, and refuses an empty reply", async () => {
+  let system = "";
+  const sse = (s: string) => new Response(s ? `data: ${JSON.stringify({ choices: [{ delta: { content: s } }] })}\n\ndata: [DONE]\n\n` : "data: [DONE]\n\n");
+  let reply = "I'm Ada. Still running.";
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    if (String(url).endsWith("/v1/models")) return Response.json({ data: [{ id: "qwen" }] });
+    system = JSON.parse(String(init?.body)).messages[0].content;
+    return sse(reply);
+  }) as typeof fetch;
+  expect(await previewText("guide", "Ada", "Sam", "v", false)).toBe("I'm Ada. Still running.");
+  expect(system.startsWith(presetText("guide", { name: "Ada", user: "Sam", adult: false }))).toBe(true);
+  reply = "";
+  await expect(previewText("companion", "Ada", "Sam", "v", false)).rejects.toThrow("empty reply");
 });
