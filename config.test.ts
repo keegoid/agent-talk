@@ -56,5 +56,8 @@ test("the live prompt, which the setup preview also uses, never lets the model g
     const sys = systemFor({ name: "Ada", user: "Sam", voice: "fig_warm_deadpan", personality: p, adult: true, catchphrase: "", codeDirs: [], workNotes: "" });
     expect(sys).toContain("You are talking out loud with Sam");
     expect(sys).toMatch(/never call yourself a guy, girl, man, woman/);
+    expect(sys.startsWith(presetText(p, { name: "Ada", user: "Sam", adult: true }))).toBe(true); // the preset it was asked for
   }
+  const bm = systemFor({ name: "Ada", user: "Sam", voice: "v", personality: "blackmarket", adult: false, catchphrase: "", codeDirs: [], workNotes: "" });
+  expect(bm).toMatch(/never as your opening word/);
 });

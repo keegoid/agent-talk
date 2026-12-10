@@ -237,6 +237,7 @@ async function sample(preset: string, name: string, user: string, voice: string,
   let text = "";
   for await (const d of await qwenStream(await brainModel(), system, [{ role: "user", content: `Hi, I'm ${user}. Introduce yourself in two short sentences.` }])) text += d;
   text = text.trim();
+  if (!text) throw new Error("the brain returned an empty reply");
   console.log(`  ${preset}: "${text}"`);
   const wav = await fetch(`${MOUTH}/v1/audio/speech`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(120_000),
     body: JSON.stringify({ model: "qwen3-tts", input: text, voice, response_format: "wav" }) });
