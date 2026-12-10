@@ -243,6 +243,8 @@ test("one resolver decides the state folder, and the CLI checks the folder a lau
     expect(plan(["--profile", dir, "talk"], { AGENT_TALK_HOME: "~/.agent-talk" }).error).toContain("default install's state");
     writeFileSync(file, JSON.stringify({ name: "Ada" }));                                         // no home, but a separate env home is fine
     expect(plan(["--profile", dir, "talk"], { AGENT_TALK_HOME: join(dir, "elsewhere") }).env.AGENT_TALK_PERSONA).toBe(file);
+    writeFileSync(file, JSON.stringify({ home: "state" }));
+    expect(plan(["--profile", dir, "talk"], {}).env.AGENT_TALK_HOME).toBe(join(dir, "state"));   // pinned for the child
     writeFileSync(file, "[]");
     expect(plan(["--profile", dir, "talk"], {}).error).toContain("needs");
   } finally { rmSync(dir, { recursive: true, force: true }); }

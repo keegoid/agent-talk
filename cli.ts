@@ -59,6 +59,7 @@ export function plan(argv: string[], env: Record<string, string | undefined> = p
     const state = stateDirFor(file, raw, env);
     if (sharesDefaultState(state)) return { error: `${need}; it would use ${state}, the default install's state` };
     out.AGENT_TALK_PERSONA = file;
+    out.AGENT_TALK_HOME = state;   // the child uses the folder checked here, whatever the file says by the time it starts
   }
   return { script, args, env: out };
 }
