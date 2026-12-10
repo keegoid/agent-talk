@@ -86,3 +86,11 @@ test("setup imports nothing that traps Ctrl-C: a JS SIGINT handler cannot run wh
   const r = Bun.spawnSync([process.execPath, "-e", 'await import("./setup.ts"); console.log(process.listenerCount("SIGINT"))'], { cwd: import.meta.dir, env: { ...process.env, AGENT_TALK_HOME: "/nonexistent-agent-talk" } });
   expect(r.stdout.toString().trim().split("\n").at(-1)).toBe("0");
 });
+
+test("the startup persona line names the persona and the personality it picked", () => {
+  const { personaLine } = require("./config.ts");
+  const base = { name: "Ada", user: "Sam", voice: "v", adult: true, catchphrase: "", codeDirs: [], workNotes: "" };
+  expect(personaLine({ ...base, personality: "guide" })).toBe("persona: Ada · guide");
+  expect(personaLine({ ...base, personality: { hermes: "fig_unfiltered" } })).toBe("persona: Ada · fig_unfiltered (from Hermes)");
+  expect(personaLine({ ...base, personality: "You are terse and kind." })).toBe("persona: Ada · custom personality");
+});
