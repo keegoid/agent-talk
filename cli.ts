@@ -14,7 +14,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { sharesDefaultState, stateDirFor } from "./config.ts";
+import { sharesDefaultState, stateDirFor } from "./state.ts";   // pure: loads no persona
 
 const USAGE = `usage: agent-talk [--profile <dir>] <talk|phone|setup|persona> [args]
   talk                  talk at the Mac          (--brain hermes|claude|codex, --selftest, --mic-check)

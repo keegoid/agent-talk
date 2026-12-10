@@ -247,3 +247,25 @@ test("one resolver decides the state folder, and the CLI checks the folder a lau
     expect(plan(["--profile", dir, "talk"], {}).error).toContain("needs");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("the CLI never loads the default persona, and a default persona that moved its home still counts as default", () => {
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const fake = mkdtempSync(join(tmpdir(), "agent-talk-fakehome-"));
+  try {
+    mkdirSync(join(fake, ".agent-talk"));
+    const prof = join(fake, "prof"); mkdirSync(prof);
+    const run = (code: string) => Bun.spawnSync(["bun", "-e", code], { env: { ...process.env, HOME: fake, AGENT_TALK_HOME: "", AGENT_TALK_PERSONA: "" } });
+    // A broken default persona must not stop a profile launch from being planned.
+    writeFileSync(join(fake, ".agent-talk", "persona.json"), "{ not json");
+    writeFileSync(join(prof, "persona.json"), JSON.stringify({ home: "state" }));
+    const ok = run(`const { plan } = await import("${join(import.meta.dir, "cli.ts")}"); const p = plan(["--profile", "${prof}", "talk"], {}); console.log(p.error ?? p.env.AGENT_TALK_PERSONA)`);
+    expect(ok.stdout.toString().trim()).toBe(join(prof, "persona.json"));
+    // The default persona moved its state to ~/elsewhere: a profile pointing there is refused.
+    writeFileSync(join(fake, ".agent-talk", "persona.json"), JSON.stringify({ home: "~/elsewhere" }));
+    writeFileSync(join(prof, "persona.json"), JSON.stringify({ home: join(fake, "elsewhere") }));
+    const no = run(`const { plan } = await import("${join(import.meta.dir, "cli.ts")}"); console.log(plan(["--profile", "${prof}", "talk"], {}).error ?? "allowed")`);
+    expect(no.stdout.toString()).toContain("default install's state");
+  } finally { rmSync(fake, { recursive: true, force: true }); }
+});
