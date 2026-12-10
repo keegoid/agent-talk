@@ -272,3 +272,36 @@ test("the CLI never loads the default persona, and a default persona that moved 
     expect(no.stdout.toString()).toContain("default install's state");
   } finally { rmSync(fake, { recursive: true, force: true }); }
 });
+
+test("the picker lists the presets and the persona's own Hermes personality, not every Hermes one", () => {
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const fake = mkdtempSync(join(tmpdir(), "agent-talk-picker-"));
+  try {
+    mkdirSync(join(fake, ".hermes"));
+    writeFileSync(join(fake, ".hermes", "config.yaml"), "agent:\n  personalities:\n    pirate: Arr.\n    kawaii: Cute.\n    mine: You are mine.\n");
+    const file = join(fake, "persona.json");
+    writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: { hermes: "mine" } }));
+    const run = (...extra: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--yes", "--dry-run", ...extra],
+      { env: { ...process.env, HOME: fake, AGENT_TALK_PERSONA: file, AGENT_TALK_HOME: join(fake, "state"), AGENT_TALK_MOUTH: "http://127.0.0.1:9" } });
+    const listed = run().stdout.toString();
+    expect(listed).toContain("5. mine");
+    expect(listed).toContain("your own, from Hermes (current)");
+    expect(listed).not.toContain("pirate");
+    expect(listed).toContain("Or type hermes:<name>");
+    expect(listed).toContain('"personality":{"hermes":"mine"}');                                   // Enter keeps it
+    expect(run("--personality", "mine").stdout.toString()).toContain('"personality":{"hermes":"mine"}'); // by its shown name
+    expect(run("--personality", "hermes:pirate").stdout.toString()).toContain('"personality":{"hermes":"pirate"}'); // unlisted, typed
+    // A Hermes personality named like a preset, or like a menu number, is still kept on Enter.
+    writeFileSync(join(fake, ".hermes", "config.yaml"), "agent:\n  personalities:\n    guide: Mine.\n    \"2\": Two.\n");
+    for (const key of ["guide", "2"]) {
+      writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: { hermes: key } }));
+      expect(run().stdout.toString()).toContain(`"personality":{"hermes":"${key}"}`);
+    }
+    expect(run("--personality", "guide").stdout.toString()).toContain('"personality":"guide"');          // a typed preset name is the preset
+    writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: "guide" }));
+    const plain = run().stdout.toString();
+    expect(plain).not.toContain("5.");                                                             // no Hermes line without one
+  } finally { rmSync(fake, { recursive: true, force: true }); }
+});

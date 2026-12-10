@@ -141,3 +141,16 @@ test("the fallback keeps the sentences that work, and never splits a reply the m
   await expect(synthesizeReply("The rain came down hard. The roof held. Nobody slept.")).rejects.toThrow("mouth 502");
   expect(calls).toHaveLength(2);                                          // a gateway 502 is retried once, never split
 });
+
+test("a speech deadline stops the whole reply, retries and sentence fallback included", async () => {
+  const { synthesizeReply } = require("./mouth.ts");
+  const real = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = ((_: unknown, init?: RequestInit) => { calls++; return new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason))); }) as unknown as typeof fetch;
+  try {
+    const t0 = performance.now();
+    await expect(synthesizeReply("One sentence here. And another one there.", "v", AbortSignal.timeout(50))).rejects.toThrow();
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(calls).toBe(1);
+  } finally { globalThis.fetch = real; }
+});

@@ -17,6 +17,7 @@ import { homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { ADULT_PRESETS, DEFAULT_PRESET, PERSONA, PERSONA_FILE, PRESETS, STATE_DIR, hermesPersonalities } from "./config.ts";
 import { brainModel, qwenStream, systemFor } from "./brain.ts";
+import { synthesizeReply } from "./mouth.ts";   // not talk.ts: that one traps Ctrl-C, and setup must not
 
 // Without a trailing slash, so "${BRAIN}/v1/models" is always one slash.
 const base = (v: string | undefined, d: string) => (v ?? d).replace(/\/+$/, "");
@@ -249,12 +250,13 @@ export async function previewText(preset: string, name: string, user: string, vo
 
 async function sample(preset: string, name: string, user: string, voice: string, adult: boolean): Promise<void> {
   const text = await previewText(preset, name, user, voice, adult);
-  console.log(`  ${preset}: "${printable(text)}"`);
-  const wav = await fetch(`${MOUTH}/v1/audio/speech`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(120_000),
-    body: JSON.stringify({ model: "qwen3-tts", input: text, voice, response_format: "wav" }) });
-  if (!wav.ok) { console.log(`  (could not speak it: mouth ${wav.status})`); return; }
+  console.log(`  ${preset.replace(/^hermes:/, "")}: "${printable(text)}"`);   // the name the list shows
+  // The talk loop's own speech call: one retry, then sentence by sentence if the mouth refuses the whole sample.
+  let wav: Uint8Array;
+  // A stalled mouth never hangs setup: the whole sample has two minutes.
+  try { wav = (await synthesizeReply(text, voice, AbortSignal.timeout(120_000))).wav; } catch (e) { console.log(`  (could not speak it: ${printable(String(e).slice(0, 80))})`); return; }
   const f = join(tmpdir(), `agent-talk-sample-${crypto.randomUUID()}.wav`);
-  writeFileSync(f, new Uint8Array(await wav.arrayBuffer()), { mode: 0o600 });
+  writeFileSync(f, wav, { mode: 0o600 });
   try { await Bun.spawn(["afplay", f]).exited; } finally { rmSync(f, { force: true }); }
 }
 
@@ -279,22 +281,32 @@ async function setupPersona(): Promise<boolean> {
   }
 
   // Hermes's own personalities are offered too, as hermes:<key>, so a Hermes user keeps one source of truth.
+  // The shipped presets, plus the persona's own Hermes personality when it has one. Hermes's other personalities
+  // (mostly its built-in text-chat novelties) stay typeable as hermes:<key> but are not listed.
   const hermes = hermesPersonalities().map(k => `hermes:${k}`);
-  const choices = [...PRESETS, ...hermes];
-  console.log(`\nPersonalities:\n${choices.map((p, i) => `  ${i + 1}. ${p.padEnd(12)} ${DESCRIPTIONS[p] ?? (p.startsWith("hermes:") ? "from Hermes (~/.hermes/config.yaml)" : "")}${p === DEFAULT_PRESET ? " (the default)" : ""}`).join("\n")}`);
+  const oldHermes = typeof old.personality === "object" && old.personality?.hermes ? `hermes:${old.personality.hermes}` : null;
+  const choices = [...PRESETS, ...(oldHermes ? [oldHermes] : [])];
+  const label = (p: string) => (p.startsWith("hermes:") ? p.slice(7) : p);
+  const width = Math.max(12, ...choices.map(p => label(p).length));
+  const about = (p: string) => p.startsWith("hermes:") ? `your own, from Hermes${hermes.includes(p) ? "" : " (missing on this Mac)"} (current)`
+    : `${DESCRIPTIONS[p] ?? ""}${p === DEFAULT_PRESET ? " (the default)" : ""}`;
+  console.log(`\nPersonalities:\n${choices.map((p, i) => `  ${i + 1}. ${label(p).padEnd(width)} ${about(p)}`).join("\n")}`);
+  if (hermes.some(h => h !== oldHermes)) console.log("  Or type hermes:<name> for another personality from ~/.hermes/config.yaml.");
   let adult = flag("adult") || old.adult === true;
   if (!flag("yes") && ask("Hear each one introduce itself first? (y/n)", "n").toLowerCase().startsWith("y")) {
     for (const p of choices) {
-      if (ADULT_PRESETS.has(p) && !adult) { console.log(`  ${p}: skipped (adults only)`); continue; }
-      try { await sample(p, name, user, voice, adult); } catch (e) { const empty = /empty reply/.test(String(e)); console.log(`  ${p}: no sample (${printable(String(e).slice(0, 80))})${empty ? "; try again" : "; the brain and the mouth must be running"}`); }
+      // Every listed personality plays, adults-only ones too: a two-sentence hello is not explicit, and choosing one
+      // still asks for the adult confirmation below.
+      try { await sample(p, name, user, voice, true); } catch (e) { const empty = /empty reply/.test(String(e)); console.log(`  ${p}: no sample (${printable(String(e).slice(0, 80))})${empty ? "; try again" : "; the brain and the mouth must be running"}`); }
     }
   }
   // Your own text is kept unless you pick a listed one; a Hermes key shows as hermes:<key>.
-  const oldHermes = typeof old.personality === "object" && old.personality?.hermes ? `hermes:${old.personality.hermes}` : null;
   const custom = typeof old.personality === "string" && !PRESETS.includes(old.personality);
-  const current = custom ? "keep" : oldHermes ?? (typeof old.personality === "string" ? old.personality : DEFAULT_PRESET);
+  // A listed Hermes personality defaults to its menu number: its bare name could also be a preset's or a number.
+  const current = custom ? "keep" : (oldHermes ? String(choices.indexOf(oldHermes) + 1) : null) ?? (typeof old.personality === "string" ? old.personality : DEFAULT_PRESET);
   const pickP = arg("personality") ?? ask(custom ? "Personality (number or name; Enter keeps your own)" : "Personality (number or name)", current);
-  const picked = choices[Number(pickP) - 1] ?? pickP;
+  // A number, then a preset or hermes:<key> as typed, then a listed Hermes one by its shown name.
+  const picked = choices[Number(pickP) - 1] ?? (PRESETS.includes(pickP) || pickP.startsWith("hermes:") ? pickP : choices.find(c => label(c) === pickP) ?? pickP);
   let personality: string | { hermes: string };
   if (pickP === "keep" && custom) personality = old.personality;
   // Keeping the persona's own Hermes personality is always allowed, even where this machine's Hermes lacks it
