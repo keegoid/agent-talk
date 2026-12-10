@@ -1,9 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
 import { WORK } from "./talk.ts";
+import { PERSONA } from "./config.ts";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { authorized, certs, demuxerFor, sameOrigin, token } from "./phone.ts";
+
+// The filter strips the loaded persona's own name, so the labels use it: a machine with a persona file must pass too.
+const NAME = PERSONA.name, HALF = Math.ceil(NAME.length / 2);
 
 const req = (h: Record<string, string>) => new Request("https://192.168.1.50:8443/turn", { method: "POST", headers: h });
 
@@ -58,18 +62,18 @@ test("speech skips code and the identity line, speaks the 🗣️ line without i
   const { speechFilter } = require("./talk.ts");
   const f = speechFilter();
   const said: string[] = [];
-  for (const d of ["**Assistant on Hermes here.** ", "There are seventeen files in that repo. ", "Here's the list:\n```\na.ts\nb.ts", "\n```\n", "Want me to clean it up? ", "\n\n🗣️ Assistant: Seventeen files, mostly noise."])
+  for (const d of [`**${NAME} on Hermes here.** `, "There are seventeen files in that repo. ", "Here's the list:\n```\na.ts\nb.ts", "\n```\n", "Want me to clean it up? ", `\n\n🗣️ ${NAME}: Seventeen files, mostly noise.`])
     said.push(...f.push(d));
   said.push(...f.flush());
   expect(said).toEqual(["There are seventeen files in that repo.", "Here's the list: It is on your screen.", "Want me to clean it up?", "Seventeen files, mostly noise."]);
-  expect(f.text).toContain("🗣️ Assistant:");
+  expect(f.text).toContain(`🗣️ ${NAME}:`);
 });
 
 test("a 🗣️ label split across deltas is dropped whole, never half spoken", () => {
   const { speechFilter } = require("./talk.ts");
   const f = speechFilter();
   const said: string[] = [];
-  for (const d of ["Seventeen files in that repo. ", "\n🗣️ Assistant on", " Codex: Mostly noise, ", "nothing to fix. "]) said.push(...f.push(d));
+  for (const d of ["Seventeen files in that repo. ", `\n🗣️ ${NAME} on`, " Codex: Mostly noise, ", "nothing to fix. "]) said.push(...f.push(d));
   said.push(...f.flush());
   expect(said).toEqual(["Seventeen files in that repo.", "Mostly noise, nothing to fix."]);
 });
@@ -78,7 +82,7 @@ test("an indented 🗣️ line and a punctuated persona name are unmarked withou
   const { speechFilter, unmarkSpoken } = require("./talk.ts");
   const f = speechFilter();
   const said: string[] = [];
-  for (const d of ["Everything is finished now.\n  ", "🗣️ Assist", "ant on Codex", ": Nothing", " left to do. "]) said.push(...f.push(d));
+  for (const d of ["Everything is finished now.\n  ", `🗣️ ${NAME.slice(0, HALF)}`, `${NAME.slice(HALF)} on Codex`, ": Nothing", " left to do. "]) said.push(...f.push(d));
   said.push(...f.flush());
   expect(said).toEqual(["Everything is finished now.", "Nothing left to do."]);
   expect(unmarkSpoken("x\n🗣️ Chapter 2: Go.")).toBe("x\nChapter 2: Go.");
