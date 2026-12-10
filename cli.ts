@@ -37,7 +37,7 @@ export function plan(argv: string[], env: Record<string, string | undefined> = p
   }
   const cmd = rest.shift();
   if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") return { error: USAGE };
-  const script = SCRIPTS[cmd];
+  const script = Object.hasOwn(SCRIPTS, cmd) ? SCRIPTS[cmd] : undefined;   // never an inherited name like toString
   if (!script) return { error: `unknown command "${cmd}"\n${USAGE}` };
   let args = rest;
   if (cmd === "persona") {

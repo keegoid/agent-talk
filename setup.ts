@@ -294,6 +294,9 @@ async function setupPersona(): Promise<boolean> {
   const picked = choices[Number(pickP) - 1] ?? pickP;
   let personality: string | { hermes: string };
   if (pickP === "keep" && custom) personality = old.personality;
+  // Keeping the persona's own Hermes personality is always allowed, even where this machine's Hermes lacks it
+  // (talk then falls back to the default and says so); switching to one needs Hermes to have it.
+  else if (picked === oldHermes) personality = old.personality;
   else if (picked.startsWith("hermes:")) {
     if (!hermes.includes(picked)) { console.error(`Hermes has no personality "${picked.slice(7)}" (have: ${hermes.join(", ") || "none"}).`); return false; }
     personality = { hermes: picked.slice(7) };

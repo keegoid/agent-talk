@@ -149,3 +149,31 @@ test("agent-talk maps each command to its script, and a profile to its persona f
     expect(plan(["--profile"], {}).error).toContain("needs a folder");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("inherited names are never commands or Hermes personalities", () => {
+  const { plan } = require("./cli.ts");
+  const { hermesText, personaLine } = require("./config.ts");
+  expect(plan(["toString"], {}).error).toContain('unknown command "toString"');
+  expect(plan(["constructor"], {}).error).toContain("unknown command");
+  const cfg = { agent: { personalities: { mine: "You are mine." } } };
+  expect(hermesText("toString", cfg)).toBeNull();
+  expect(hermesText("mine", cfg)).toBe("You are mine.");
+  expect(hermesText("mine", { agent: { personalities: { mine: { nested: 1 } } } })).toBeNull();
+  const base = { name: "Ada", user: "Sam", voice: "v", adult: false, catchphrase: "", codeDirs: [], workNotes: "" };
+  expect(personaLine({ ...base, personality: { hermes: "toString" } }, cfg)).toBe('persona: Ada · blackmarket (Hermes has no "toString")');
+});
+
+test("setup keeps a persona's own Hermes personality even where this machine's Hermes lacks it", () => {
+  const { mkdtempSync, rmSync, writeFileSync, readFileSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agent-talk-keep-"));
+  try {
+    const file = join(dir, "persona.json");
+    writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: { hermes: "not_on_this_mac_zz" } }));
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--yes"],
+      { env: { ...process.env, AGENT_TALK_PERSONA: file, AGENT_TALK_MOUTH: "http://127.0.0.1:9", AGENT_TALK_HOME: dir } });
+    expect(r.exitCode).toBe(0);
+    expect(JSON.parse(readFileSync(file, "utf8")).personality).toEqual({ hermes: "not_on_this_mac_zz" });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

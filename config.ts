@@ -87,10 +87,17 @@ export function hermesConfig(): any {
 /** The personalities Hermes has (agent.personalities), for the picker. */
 export const hermesPersonalities = (cfg: any = hermesConfig()): string[] => Object.keys(cfg?.agent?.personalities ?? {});
 
+/** One Hermes personality's text: an own string property only, so a key like "toString" is never inherited text. */
+export function hermesText(key: string, cfg: any = hermesConfig()): string | null {
+  const all = cfg?.agent?.personalities;
+  if (!all || typeof all !== "object" || !Object.hasOwn(all, key)) return null;
+  return typeof all[key] === "string" && all[key].trim() ? all[key] : null;
+}
+
 /** Who is talking, as one line for the startup log: the persona's name and the personality it picked. */
 export function personaLine(p: Persona = PERSONA, cfg: any = hermesConfig()): string {
   const h = typeof p.personality === "object" ? p.personality.hermes : null;
-  const pick = h !== null ? (cfg?.agent?.personalities?.[h] ? `${h} (from Hermes)` : `${DEFAULT_PRESET} (Hermes has no "${h}")`)
+  const pick = h !== null ? (hermesText(h, cfg) !== null ? `${h} (from Hermes)` : `${DEFAULT_PRESET} (Hermes has no "${h}")`)
     : PRESETS.includes(p.personality as string) ? p.personality : "custom personality";
   return `persona: ${p.name} · ${pick}`;
 }
@@ -110,8 +117,8 @@ export function hermesMismatch(p: Persona = PERSONA, cfg: any = hermesConfig()):
 export function personalityText(p: Persona = PERSONA): string {
   if (typeof p.personality === "string") return PRESETS.includes(p.personality) ? presetText(p.personality, p) : p.personality;
   const key = p.personality.hermes;
-  const text = hermesConfig()?.agent?.personalities?.[key];
-  if (text) return String(text);
+  const text = hermesText(key);
+  if (text !== null) return text;
   // A persona carried to a machine without that Hermes personality still talks, as the default, and says so.
   console.error(`personality "${key}" is not in ~/.hermes/config.yaml agent.personalities; using "${DEFAULT_PRESET}"`);
   return presetText(DEFAULT_PRESET, p);
