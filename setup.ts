@@ -272,7 +272,7 @@ async function setupPersona(): Promise<boolean> {
   const { have, preferred } = await voices();
   let voice = arg("voice") ?? old.voice ?? [preferred, "fig_warm_deadpan"].find((v) => v && have.includes(v)) ?? have[0] ?? "fig_warm_deadpan";
   if (!arg("voice") && have.length) {
-    console.log(`\nVoices in agent-voice:\n${have.map((v, i) => `  ${i + 1}. ${v}`).join("\n")}`);
+    if (!flag("yes")) console.log(`\nVoices in agent-voice:\n${have.map((v, i) => `  ${i + 1}. ${v}`).join("\n")}`);   // a menu only when someone will pick
     const pick = ask("Voice (number or name)", voice);
     voice = have[Number(pick) - 1] ?? pick;
   } else if (!have.length) console.log(`\n(agent-voice is not answering, so the voice stays "${voice}"; change it in persona.json later.)`);
@@ -290,8 +290,10 @@ async function setupPersona(): Promise<boolean> {
   const width = Math.max(12, ...choices.map(p => label(p).length));
   const about = (p: string) => p.startsWith("hermes:") ? `your own, from Hermes${hermes.includes(p) ? "" : " (missing on this Mac)"} (current)`
     : `${DESCRIPTIONS[p] ?? ""}${p === DEFAULT_PRESET ? " (the default)" : ""}`;
-  console.log(`\nPersonalities:\n${choices.map((p, i) => `  ${i + 1}. ${label(p).padEnd(width)} ${about(p)}`).join("\n")}`);
-  if (hermes.some(h => h !== oldHermes)) console.log("  Or type hermes:<name> for another personality from ~/.hermes/config.yaml.");
+  if (!flag("yes")) {   // a menu only when someone will pick; `persona guide` just switches
+    console.log(`\nPersonalities:\n${choices.map((p, i) => `  ${i + 1}. ${label(p).padEnd(width)} ${about(p)}`).join("\n")}`);
+    if (hermes.some(h => h !== oldHermes)) console.log("  Or type hermes:<name> for another personality from ~/.hermes/config.yaml.");
+  }
   let adult = flag("adult") || old.adult === true;
   if (!flag("yes") && ask("Hear each one introduce itself first? (y/n)", "n").toLowerCase().startsWith("y")) {
     for (const p of choices) {
