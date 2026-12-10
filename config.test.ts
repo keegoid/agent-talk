@@ -91,6 +91,61 @@ test("the startup persona line names the persona and the personality it picked",
   const { personaLine } = require("./config.ts");
   const base = { name: "Ada", user: "Sam", voice: "v", adult: true, catchphrase: "", codeDirs: [], workNotes: "" };
   expect(personaLine({ ...base, personality: "guide" })).toBe("persona: Ada · guide");
-  expect(personaLine({ ...base, personality: { hermes: "fig_unfiltered" } })).toBe("persona: Ada · fig_unfiltered (from Hermes)");
+  const cfg = { agent: { personalities: { fig_unfiltered: "You are Fig." } } };
+  expect(personaLine({ ...base, personality: { hermes: "fig_unfiltered" } }, cfg)).toBe("persona: Ada · fig_unfiltered (from Hermes)");
+  expect(personaLine({ ...base, personality: { hermes: "gone" } }, cfg)).toBe('persona: Ada · blackmarket (Hermes has no "gone")');
   expect(personaLine({ ...base, personality: "You are terse and kind." })).toBe("persona: Ada · custom personality");
+});
+
+test("a Hermes personality the machine lacks falls back to the default preset instead of crashing", () => {
+  const { personalityText, presetText, DEFAULT_PRESET } = require("./config.ts");
+  const p = { name: "Ada", user: "Sam", voice: "v", adult: false, catchphrase: "", codeDirs: [], workNotes: "", personality: { hermes: "no_such_personality_zz" } };
+  expect(personalityText(p)).toBe(presetText(DEFAULT_PRESET, p));
+});
+
+test("the Hermes note shows only when Work mode would speak as a different personality", () => {
+  const { hermesMismatch } = require("./config.ts");
+  const base = { name: "Ada", user: "Sam", voice: "v", adult: false, catchphrase: "", codeDirs: [], workNotes: "" };
+  const cfg = { display: { personality: "fig_unfiltered" } };
+  expect(hermesMismatch({ ...base, personality: { hermes: "fig_unfiltered" } }, cfg)).toBeNull();
+  expect(hermesMismatch({ ...base, personality: "guide" }, cfg)).toContain('"fig_unfiltered"');
+  expect(hermesMismatch({ ...base, personality: "guide" }, { display: { personality: "none" } })).toBeNull();
+  expect(hermesMismatch({ ...base, personality: "guide" }, null)).toBeNull();
+});
+
+test("a profile's persona.json names its own state folder, and AGENT_TALK_HOME still wins", () => {
+  const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agent-talk-profile-"));
+  try {
+    writeFileSync(join(dir, "persona.json"), JSON.stringify({ name: "Ada", user: "Sam", home: join(dir, "state") }));
+    const read = (env: Record<string, string>) => Bun.spawnSync(["bun", "-e", `const c = await import("${join(import.meta.dir, "config.ts")}"); console.log(c.STATE_DIR + "|" + c.PERSONA.name)`],
+      { env: { ...process.env, AGENT_TALK_PERSONA: join(dir, "persona.json"), AGENT_TALK_HOME: "", ...env } }).stdout.toString().trim();
+    const clean = { ...process.env }; delete clean.AGENT_TALK_HOME;
+    const out = Bun.spawnSync(["bun", "-e", `const c = await import("${join(import.meta.dir, "config.ts")}"); console.log(c.STATE_DIR + "|" + c.PERSONA.name)`],
+      { env: { ...clean, AGENT_TALK_PERSONA: join(dir, "persona.json") } }).stdout.toString().trim();
+    expect(out).toBe(`${join(dir, "state")}|Ada`);
+    expect(read({ AGENT_TALK_HOME: "/tmp/elsewhere" })).toBe("/tmp/elsewhere|Ada");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("agent-talk maps each command to its script, and a profile to its persona file", () => {
+  const { plan } = require("./cli.ts");
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agent-talk-cli-"));
+  try {
+    const t = plan(["--profile", dir, "talk", "--brain", "hermes"], {});
+    expect(t.script).toBe("talk.ts"); expect(t.args).toEqual(["--brain", "hermes"]); expect(t.env.AGENT_TALK_PERSONA).toBe(join(dir, "persona.json"));
+    expect(plan(["phone"], {}).script).toBe("phone.ts");
+    expect(plan(["persona"], {}).args).toEqual(["--persona-only"]);
+    expect(plan(["persona", "hermes:noir"], {}).args).toEqual(["--persona-only", "--personality", "hermes:noir", "--yes"]);
+    expect(plan(["talk", "--profile", dir], {}).env.AGENT_TALK_PERSONA).toBe(join(dir, "persona.json"));   // flag after the command too
+    expect(plan([], {}).error).toContain("usage");
+    expect(plan(["dance"], {}).error).toContain('unknown command "dance"');
+    expect(plan(["--profile", join(dir, "nope"), "talk"], {}).error).toContain("profile folder not found");
+    expect(plan(["--profile"], {}).error).toContain("needs a folder");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

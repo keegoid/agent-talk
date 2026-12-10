@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAINS, isBrain, readLines, type BrainId } from "./brains.ts";
 import { BRAIN, brainModel, deltas, qwenStream, servedModel, systemFor, type Turn } from "./brain.ts";
-import { HOME, PERSONA, STATE_DIR, personaLine } from "./config.ts";
+import { HOME, PERSONA, STATE_DIR, hermesMismatch, personaLine } from "./config.ts";
 export { BRAIN, brainModel, deltas, qwenStream, systemFor, type Turn };
 import { openKeys, openMic, peak, wavFile } from "./ptt.ts";
 
@@ -505,6 +505,7 @@ if (import.meta.main) {
     console.log(`said: ${question}`);
     console.log(voiceNote);
     console.log(personaLine());
+    if (MAC_BRAIN === "hermes") { const n = hermesMismatch(); if (n) console.log(n); }
     const tEnd = performance.now();
     const heard = await transcribe(new Uint8Array(readFileSync(wav)), earsId);
     await turn(heard, brainId, tEnd, tEnd, performance.now());
@@ -516,6 +517,7 @@ if (import.meta.main) {
     const hello = await cachedClip(PERSONA.catchphrase);
     console.log(voiceNote);
     console.log(personaLine());
+    if (MAC_BRAIN === "hermes") { const n = hermesMismatch(); if (n) console.log(n); }
     await SPEAKER.play(wavClip(hello));
 
     let busy: Promise<void> = Promise.resolve();

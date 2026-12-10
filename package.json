@@ -1,6 +1,9 @@
 {
   "name": "agent-talk",
   "private": true,
+  "bin": {
+    "agent-talk": "cli.ts"
+  },
   "scripts": {
     "typecheck": "bun check"
   },

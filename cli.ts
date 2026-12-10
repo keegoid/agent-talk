@@ -1,0 +1,62 @@
+#!/usr/bin/env bun
+/**
+ * One command for agent-talk. A profile is a folder holding a persona.json (and, through its "home" field, where
+ * that persona's state lives), so a deployment such as Fig's keeps its persona in its own repo and needs no env vars.
+ *
+ *   agent-talk [--profile <dir>] talk [args]            talk at the Mac (same arguments as talk.ts)
+ *   agent-talk [--profile <dir>] phone [args]           talk from your phone (same arguments as phone.ts)
+ *   agent-talk [--profile <dir>] setup [args]           check and install every piece (same arguments as setup.ts)
+ *   agent-talk [--profile <dir>] persona                pick name, voice and personality, with spoken previews
+ *   agent-talk [--profile <dir>] persona <personality>  switch personality only: a preset, or hermes:<key>
+ *
+ * Without --profile the persona is ~/.agent-talk/persona.json, as before. `bun link` in this folder puts
+ * `agent-talk` on your PATH.
+ */
+import { existsSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const USAGE = `usage: agent-talk [--profile <dir>] <talk|phone|setup|persona> [args]
+  talk                  talk at the Mac          (--brain hermes|claude|codex, --selftest, --mic-check)
+  phone                 talk from your phone
+  setup                 check and install every piece
+  persona               pick name, voice and personality
+  persona <personality> switch personality: a preset or hermes:<key>`;
+
+const SCRIPTS: Record<string, string> = { talk: "talk.ts", phone: "phone.ts", setup: "setup.ts", persona: "setup.ts" };
+
+/** The command line as a plan: which script, with which arguments and environment. Exported for tests. */
+export function plan(argv: string[], env: Record<string, string | undefined> = process.env):
+  { script: string; args: string[]; env: Record<string, string | undefined> } | { error: string } {
+  const rest = [...argv];
+  let profile: string | undefined;
+  const at = rest.indexOf("--profile");
+  if (at >= 0) {
+    profile = rest[at + 1];
+    if (!profile || profile.startsWith("--")) return { error: "--profile needs a folder" };
+    rest.splice(at, 2);
+  }
+  const cmd = rest.shift();
+  if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") return { error: USAGE };
+  const script = SCRIPTS[cmd];
+  if (!script) return { error: `unknown command "${cmd}"\n${USAGE}` };
+  let args = rest;
+  if (cmd === "persona") {
+    const pick = rest[0] && !rest[0].startsWith("--") ? rest[0] : undefined;
+    args = pick ? ["--persona-only", "--personality", pick, "--yes", ...rest.slice(1)] : ["--persona-only", ...rest];
+  }
+  const out = { ...env };
+  if (profile !== undefined) {
+    const dir = resolve(profile);
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) return { error: `profile folder not found: ${dir}` };
+    out.AGENT_TALK_PERSONA = join(dir, "persona.json");
+  }
+  return { script, args, env: out };
+}
+
+if (import.meta.main) {
+  const p = plan(process.argv.slice(2));
+  if ("error" in p) { console.error(p.error); process.exit(p.error === USAGE ? 0 : 1); }
+  const child = Bun.spawn(["bun", join(import.meta.dir, p.script), ...p.args], { env: p.env, stdio: ["inherit", "inherit", "inherit"] });
+  for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => child.kill(sig));   // the child cleans up, then we exit
+  process.exit(await child.exited);
+}
