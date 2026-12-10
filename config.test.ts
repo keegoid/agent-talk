@@ -177,3 +177,12 @@ test("setup keeps a persona's own Hermes personality even where this machine's H
     expect(JSON.parse(readFileSync(file, "utf8")).personality).toEqual({ hermes: "not_on_this_mac_zz" });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("the picker lists only Hermes personalities that load, and previews them as Hermes personalities", () => {
+  const { hermesPersonalities } = require("./config.ts");
+  const { asPersonality } = require("./setup.ts");
+  expect(hermesPersonalities({ agent: { personalities: { good: "You are good.", blank: "  ", obj: { a: 1 }, num: 3 } } })).toEqual(["good"]);
+  expect(hermesPersonalities(null)).toEqual([]);
+  expect(asPersonality("hermes:good")).toEqual({ hermes: "good" });
+  expect(asPersonality("guide")).toBe("guide");
+});

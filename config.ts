@@ -85,7 +85,8 @@ export function hermesConfig(): any {
 }
 
 /** The personalities Hermes has (agent.personalities), for the picker. */
-export const hermesPersonalities = (cfg: any = hermesConfig()): string[] => Object.keys(cfg?.agent?.personalities ?? {});
+export const hermesPersonalities = (cfg: any = hermesConfig()): string[] =>
+  Object.keys(cfg?.agent?.personalities ?? {}).filter(k => hermesText(k, cfg) !== null);   // only ones that will load
 
 /** One Hermes personality's text: an own string property only, so a key like "toString" is never inherited text. */
 export function hermesText(key: string, cfg: any = hermesConfig()): string | null {

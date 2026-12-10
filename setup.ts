@@ -235,8 +235,11 @@ async function voices(): Promise<{ have: string[]; preferred?: string }> {
 /** Model text made safe to print: control characters (escape sequences included) become spaces. */
 export const printable = (t: string): string => t.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 
+/** A listed choice ("guide" or "hermes:<key>") as a persona's personality value. */
+export const asPersonality = (choice: string): string | { hermes: string } => (choice.startsWith("hermes:") ? { hermes: choice.slice(7) } : choice);
+
 export async function previewText(preset: string, name: string, user: string, voice: string, adult: boolean): Promise<string> {
-  const system = systemFor({ ...PERSONA, name, user, voice, adult, personality: preset });
+  const system = systemFor({ ...PERSONA, name, user, voice, adult, personality: asPersonality(preset) });
   let text = "";
   for await (const d of await qwenStream(await brainModel(), system, [{ role: "user", content: `Hi, I'm ${user}. Introduce yourself in two short sentences.` }])) text += d;
   text = text.trim();
@@ -281,7 +284,7 @@ async function setupPersona(): Promise<boolean> {
   console.log(`\nPersonalities:\n${choices.map((p, i) => `  ${i + 1}. ${p.padEnd(12)} ${DESCRIPTIONS[p] ?? (p.startsWith("hermes:") ? "from Hermes (~/.hermes/config.yaml)" : "")}${p === DEFAULT_PRESET ? " (the default)" : ""}`).join("\n")}`);
   let adult = flag("adult") || old.adult === true;
   if (!flag("yes") && ask("Hear each one introduce itself first? (y/n)", "n").toLowerCase().startsWith("y")) {
-    for (const p of PRESETS) {
+    for (const p of choices) {
       if (ADULT_PRESETS.has(p) && !adult) { console.log(`  ${p}: skipped (adults only)`); continue; }
       try { await sample(p, name, user, voice, adult); } catch (e) { const empty = /empty reply/.test(String(e)); console.log(`  ${p}: no sample (${printable(String(e).slice(0, 80))})${empty ? "; try again" : "; the brain and the mouth must be running"}`); }
     }
