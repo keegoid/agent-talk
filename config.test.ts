@@ -236,7 +236,8 @@ test("one resolver decides the state folder, and the CLI checks the folder a lau
     const file = join(dir, "persona.json");
     expect(stateDirFor(file, { home: " ~/state " }, {})).toBe(join(homedir(), "state"));         // trimmed before ~ is expanded
     expect(stateDirFor(file, { home: "state" }, {})).toBe(join(dir, "state"));
-    expect(stateDirFor(file, { home: "state" }, { AGENT_TALK_HOME: " /tmp/x " })).toBe("/tmp/x");
+    expect(stateDirFor(file, { home: "state" }, { AGENT_TALK_HOME: "/tmp/x " })).toBe("/tmp/x ");     // exactly as given
+    expect(stateDirFor(file, { home: "state" }, { AGENT_TALK_HOME: "  " })).toBe(join(dir, "state"));     // blank means unset
     expect(sharesDefaultState(join(homedir(), ".agent-talk", "."))).toBe(true);
     writeFileSync(file, JSON.stringify({ home: "state" }));
     expect(plan(["--profile", dir, "talk"], { AGENT_TALK_HOME: join(homedir(), ".agent-talk") }).error).toContain("default install's state");

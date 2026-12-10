@@ -15,8 +15,10 @@ const expand = (p: string) => (p === "~" ? HOME : p.startsWith("~/") ? join(HOME
  * ~/.agent-talk. config.ts and the CLI both use this, so the folder the CLI approves is the folder a launch uses.
  */
 export function stateDirFor(personaFile: string | null, raw: Record<string, unknown>, env: Record<string, string | undefined> = process.env): string {
-  const fromEnv = env.AGENT_TALK_HOME?.trim();
-  if (fromEnv) return resolve(expand(fromEnv));
+  // Taken exactly as given (an empty value means unset): the CLI passes a checked absolute path, and trimming it could
+  // turn "/x/state " into a different folder.
+  const fromEnv = env.AGENT_TALK_HOME;
+  if (fromEnv && fromEnv.trim()) return resolve(expand(fromEnv));
   const h = typeof raw.home === "string" ? raw.home.trim() : "";
   return h && personaFile ? resolve(dirname(resolve(personaFile)), expand(h)) : DEFAULT_HOME;
 }
