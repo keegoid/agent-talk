@@ -379,7 +379,7 @@ const history: Turn[] = [];
 const ARG_BRAIN = process.argv.includes("--brain") ? process.argv[process.argv.indexOf("--brain") + 1] : undefined;
 const MAC_BRAIN: BrainId | null = isBrain(ARG_BRAIN) ? ARG_BRAIN : null;
 const MAC_SESSION = crypto.randomUUID();
-const SPOKEN_RULES = `This conversation is spoken out loud with ${PERSONA.user} at this Mac. Answer in one to three short, plain spoken sentences: no markdown, lists, code, emoji, identity line, or closer line. Check anything about this Mac with a tool before answering.`;
+const SPOKEN_RULES = `This conversation is spoken out loud with ${PERSONA.user} at this Mac. Answer in one or two short, plain spoken sentences: no markdown, lists, code, emoji, identity line, or closer line. Check anything about this Mac with a tool before answering.`;
 
 /**
  * Text deltas from an agent turn, tool steps printed as they start. Nobody can answer an approval at the Mac,

@@ -149,7 +149,7 @@ let busy = false;
 // ---- Work mode: a brain with tools (brains.ts) does the work; these are its spoken-turn rules.
 const WORK_INSTRUCTIONS =
   `This turn is spoken aloud to ${PERSONA.user} through a phone, so the reply is heard instead of read. ` +
-  `Do the real work with your tools as usual. Anything about this Mac (paths, the working directory, files, processes, time, what is installed) you check with a tool before answering, never from memory or a guess; this is a Mac, and home is ${HOME}. Then answer in one to three short, plain spoken sentences with the result: ` +
+  `Do the real work with your tools as usual. Anything about this Mac (paths, the working directory, files, processes, time, what is installed) you check with a tool before answering, never from memory or a guess; this is a Mac, and home is ${HOME}. Then answer in one or two short, plain spoken sentences with the result: ` +
   "no markdown, lists, tables, code, file dumps, identity line, or closer line. If there is detail worth reading, say it is on the screen. " +
   `The words come through speech-to-text, so names may be mangled. Code lives in ${PERSONA.codeDirs.join(" and ")}: ` +
   "look there first, and never search the whole home folder or ~/Library, which trips macOS privacy prompts nobody is at the Mac to answer." +
