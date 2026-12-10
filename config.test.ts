@@ -91,8 +91,8 @@ test("the startup persona line names the persona and the personality it picked",
   const { personaLine } = require("./config.ts");
   const base = { name: "Ada", user: "Sam", voice: "v", adult: true, catchphrase: "", codeDirs: [], workNotes: "" };
   expect(personaLine({ ...base, personality: "guide" })).toBe("persona: Ada · guide");
-  const cfg = { agent: { personalities: { fig_unfiltered: "You are Fig." } } };
-  expect(personaLine({ ...base, personality: { hermes: "fig_unfiltered" } }, cfg)).toBe("persona: Ada · fig_unfiltered (from Hermes)");
+  const cfg = { agent: { personalities: { my_persona: "You are Fig." } } };
+  expect(personaLine({ ...base, personality: { hermes: "my_persona" } }, cfg)).toBe("persona: Ada · my_persona (from Hermes)");
   expect(personaLine({ ...base, personality: { hermes: "gone" } }, cfg)).toBe('persona: Ada · blackmarket (Hermes has no "gone")');
   expect(personaLine({ ...base, personality: "You are terse and kind." })).toBe("persona: Ada · custom personality");
 });
@@ -106,9 +106,9 @@ test("a Hermes personality the machine lacks falls back to the default preset in
 test("the Hermes note shows only when Work mode would speak as a different personality", () => {
   const { hermesMismatch } = require("./config.ts");
   const base = { name: "Ada", user: "Sam", voice: "v", adult: false, catchphrase: "", codeDirs: [], workNotes: "" };
-  const cfg = { display: { personality: "fig_unfiltered" } };
-  expect(hermesMismatch({ ...base, personality: { hermes: "fig_unfiltered" } }, cfg)).toBeNull();
-  expect(hermesMismatch({ ...base, personality: "guide" }, cfg)).toContain('"fig_unfiltered"');
+  const cfg = { display: { personality: "my_persona" } };
+  expect(hermesMismatch({ ...base, personality: { hermes: "my_persona" } }, cfg)).toBeNull();
+  expect(hermesMismatch({ ...base, personality: "guide" }, cfg)).toContain('"my_persona"');
   expect(hermesMismatch({ ...base, personality: "guide" }, { display: { personality: "none" } })).toBeNull();
   expect(hermesMismatch({ ...base, personality: "guide" }, null)).toBeNull();
 });
