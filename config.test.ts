@@ -136,6 +136,7 @@ test("agent-talk maps each command to its script, and a profile to its persona f
   const { tmpdir } = require("node:os");
   const { join } = require("node:path");
   const dir = mkdtempSync(join(tmpdir(), "agent-talk-cli-"));
+  require("node:fs").writeFileSync(join(dir, "persona.json"), JSON.stringify({ home: "state" }));
   try {
     const t = plan(["--profile", dir, "talk", "--brain", "hermes"], {});
     expect(t.script).toBe("talk.ts"); expect(t.args).toEqual(["--brain", "hermes"]); expect(t.env.AGENT_TALK_PERSONA).toBe(join(dir, "persona.json"));
@@ -185,4 +186,24 @@ test("the picker lists only Hermes personalities that load, and previews them as
   expect(hermesPersonalities(null)).toEqual([]);
   expect(asPersonality("hermes:good")).toEqual({ hermes: "good" });
   expect(asPersonality("guide")).toBe("guide");
+});
+
+test("a profile must name its own state folder, and a relative one is from the persona file, not the launch folder", () => {
+  const { plan } = require("./cli.ts");
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agent-talk-home-"));
+  try {
+    expect(plan(["--profile", dir, "talk"], {}).error).toContain("needs");                 // no persona.json
+    writeFileSync(join(dir, "persona.json"), JSON.stringify({ name: "Ada" }));
+    expect(plan(["--profile", dir, "phone"], {}).error).toContain('"home"');              // no home
+    writeFileSync(join(dir, "persona.json"), JSON.stringify({ name: "Ada", home: "state" }));
+    expect(plan(["--profile", dir, "phone"], {}).env.AGENT_TALK_PERSONA).toBe(join(dir, "persona.json"));
+    const elsewhere = join(dir, "elsewhere"); mkdirSync(elsewhere);
+    const clean = { ...process.env }; delete clean.AGENT_TALK_HOME;
+    const out = Bun.spawnSync(["bun", "-e", `const c = await import("${join(import.meta.dir, "config.ts")}"); console.log(c.STATE_DIR)`],
+      { cwd: elsewhere, env: { ...clean, AGENT_TALK_PERSONA: join(dir, "persona.json") } }).stdout.toString().trim();
+    expect(out).toBe(join(dir, "state"));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

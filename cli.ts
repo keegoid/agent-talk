@@ -12,7 +12,7 @@
  * Without --profile the persona is ~/.agent-talk/persona.json, as before. `bun link` in this folder puts
  * `agent-talk` on your PATH.
  */
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const USAGE = `usage: agent-talk [--profile <dir>] <talk|phone|setup|persona> [args]
@@ -48,7 +48,13 @@ export function plan(argv: string[], env: Record<string, string | undefined> = p
   if (profile !== undefined) {
     const dir = resolve(profile);
     if (!existsSync(dir) || !statSync(dir).isDirectory()) return { error: `profile folder not found: ${dir}` };
-    out.AGENT_TALK_PERSONA = join(dir, "persona.json");
+    const file = join(dir, "persona.json");
+    // A profile must name its own state folder, or it would quietly share the default install's phone token and CA.
+    const need = `a profile needs ${file} with its own state folder, e.g. { "home": "~/.${dir.split("/").pop()}-talk" }`;
+    let raw: any;
+    try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { return { error: need }; }
+    if (typeof raw?.home !== "string" || !raw.home.trim()) return { error: need };
+    out.AGENT_TALK_PERSONA = file;
   }
   return { script, args, env: out };
 }

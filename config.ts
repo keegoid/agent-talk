@@ -13,8 +13,9 @@
  *                                          to read agent.personalities.<key> from ~/.hermes/config.yaml (a key
  *                                          Hermes does not have falls back to the default, with a warning)
  *                                                                                  (default "blackmarket")
- *   "home": "~/.ada-talk",                 where this persona's state lives: phone CA, token, cues, logs
- *                                          ($AGENT_TALK_HOME wins)                   (default ~/.agent-talk)
+ *   "home": "~/.ada-talk",                 where this persona's state lives: phone CA, token, cues, logs; a
+ *                                          relative path is from this file's folder ($AGENT_TALK_HOME wins;
+ *                                          required in a --profile folder)           (default ~/.agent-talk)
  *   "adult": true,                         required for the adults-only "unfiltered" preset
  *   "catchphrase": "Ada here.",            spoken once at startup                         (default "<name> here.")
  *   "codeDirs": ["~/code", "~/work"],      where Work-mode agents start and Codex may write (required for
@@ -24,7 +25,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative, resolve, isAbsolute } from "node:path";
+import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 
 export const HOME = homedir();
 const expand = (p: string) => (p === "~" ? HOME : p.startsWith("~/") ? join(HOME, p.slice(2)) : p);
@@ -32,7 +33,9 @@ const expand = (p: string) => (p === "~" ? HOME : p.startsWith("~/") ? join(HOME
 export const PERSONA_FILE = process.env.AGENT_TALK_PERSONA ?? join(process.env.AGENT_TALK_HOME ?? join(HOME, ".agent-talk"), "persona.json");
 const RAW: Record<string, unknown> = existsSync(PERSONA_FILE) ? JSON.parse(readFileSync(PERSONA_FILE, "utf8")) : {};
 /** State: the phone CA and certificates, the phone token, cues and logs. Owner-only. A persona may name its own. */
-export const STATE_DIR = process.env.AGENT_TALK_HOME ?? (typeof RAW.home === "string" ? resolve(expand(RAW.home)) : join(HOME, ".agent-talk"));
+export const STATE_DIR = process.env.AGENT_TALK_HOME ?? (typeof RAW.home === "string" && RAW.home.trim()
+  ? resolve(dirname(resolve(PERSONA_FILE)), expand(RAW.home))   // relative to the persona file, never to where you launched
+  : join(HOME, ".agent-talk"));
 
 export type Persona = {
   name: string;
