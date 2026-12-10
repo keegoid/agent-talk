@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAINS, isBrain, readLines, type BrainId } from "./brains.ts";
 import { BRAIN, brainModel, deltas, qwenStream, servedModel, systemFor, type Turn } from "./brain.ts";
-import { HOME, PERSONA, STATE_DIR } from "./config.ts";
+import { HOME, PERSONA, STATE_DIR, personaLine } from "./config.ts";
 export { BRAIN, brainModel, deltas, qwenStream, systemFor, type Turn };
 import { openKeys, openMic, peak, wavFile } from "./ptt.ts";
 
@@ -504,6 +504,7 @@ if (import.meta.main) {
     Bun.spawnSync(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, wav]);
     console.log(`said: ${question}`);
     console.log(voiceNote);
+    console.log(personaLine());
     const tEnd = performance.now();
     const heard = await transcribe(new Uint8Array(readFileSync(wav)), earsId);
     await turn(heard, brainId, tEnd, tEnd, performance.now());
@@ -514,6 +515,7 @@ if (import.meta.main) {
     // Greet out loud so the speakers are proven before anyone says a word.
     const hello = await cachedClip(PERSONA.catchphrase);
     console.log(voiceNote);
+    console.log(personaLine());
     await SPEAKER.play(wavClip(hello));
 
     let busy: Promise<void> = Promise.resolve();

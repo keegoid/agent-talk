@@ -23,7 +23,7 @@ import {
   SYSTEM, WORK, brainModel, cachedClip, checkVoice, earsModel, forSpeech, preflight, qwenStream, speechFilter, speechQueue, synthesizeReply, transcribe, unmarkSpoken,
   type Turn,
 } from "./talk.ts";
-import { HOME, PERSONA, STATE_DIR } from "./config.ts";
+import { HOME, PERSONA, STATE_DIR, personaLine } from "./config.ts";
 import { BRAINS, isBrain, type Approval, type BrainId } from "./brains.ts";
 import { wavFile } from "./ptt.ts";
 
@@ -476,6 +476,7 @@ if (import.meta.main) {
   const secret = token();
   const hello = await cachedClip(PERSONA.catchphrase);
   console.log(`  ${voiceNote}`);
+  console.log(`  ${personaLine()}`);
   // Short spoken cues, made once (and cached across starts), so work mode never sits silent while tools run or an
   // approval waits; kept as base64, ready to send.
   const b64 = (w: Uint8Array) => Buffer.from(w.buffer, w.byteOffset, w.byteLength).toString("base64");

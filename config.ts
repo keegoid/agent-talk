@@ -74,6 +74,12 @@ export function presetText(preset: string, p: Pick<Persona, "name" | "user" | "a
   return readFileSync(join(PRESET_DIR, `${preset}.md`), "utf8").replace(/\{(name|user)\}/g, (_, k: string) => (k === "name" ? p.name : p.user)); // one pass: names stay literal
 }
 
+/** Who is talking, as one line for the startup log: the persona's name and the personality it picked. */
+export function personaLine(p: Persona = PERSONA): string {
+  const pick = typeof p.personality === "string" ? (PRESETS.includes(p.personality) ? p.personality : "custom personality") : `${p.personality.hermes} (from Hermes)`;
+  return `persona: ${p.name} · ${pick}`;
+}
+
 /** The personality text: a preset, inline text, or read from Hermes so a Hermes user keeps one source of truth. */
 export function personalityText(p: Persona = PERSONA): string {
   if (typeof p.personality === "string") return PRESETS.includes(p.personality) ? presetText(p.personality, p) : p.personality;
