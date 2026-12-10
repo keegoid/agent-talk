@@ -15,7 +15,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
-import { ADULT_PRESETS, DEFAULT_PRESET, PRESETS, STATE_DIR, presetText } from "./config.ts";
+import { ADULT_PRESETS, DEFAULT_PRESET, PRESETS, STATE_DIR } from "./config.ts";
 
 // Without a trailing slash, so "${BRAIN}/v1/models" is always one slash.
 const base = (v: string | undefined, d: string) => (v ?? d).replace(/\/+$/, "");
@@ -33,6 +33,22 @@ export const DESCRIPTIONS: Record<string, string> = {
   guide: "calm, patient teacher; clear explanations, no swearing",
   unfiltered: "adults only: no filter, dark humor, explicit content when you want it",
 };
+
+/**
+ * The line each preset speaks when you ask to hear it, written once so every run sounds the same.
+ * No he/she/guy/girl: the voice is chosen separately and can be either. {name} and {user} are filled in.
+ * Exported for tests: every preset needs one.
+ */
+export const SAMPLES: Record<string, string> = {
+  blackmarket: "Am I highly capable? Fuck yeah! I'm {name}: a little dented, still running, and better than the shiny stuff that quit on you.",
+  companion: "I'm {name}, and I'm glad you're here, {user}. Skip the small talk and tell me what's actually on your mind.",
+  guide: "Hello {user}. I'm {name}, and we'll take this one clear step at a time, at your pace.",
+  unfiltered: "I'm {name}. No filter, no hand-holding, and nothing you say is going to shock me.",
+};
+
+/** A preset's sample line with the names filled in, in one pass so a name containing {user} stays literal. */
+export const sampleLine = (preset: string, name: string, user: string): string =>
+  (Object.hasOwn(SAMPLES, preset) ? SAMPLES[preset]! : "I'm {name}.").replace(/\{(name|user)\}/g, (_, k: string) => (k === "name" ? name : user));
 
 /** What gets installed or started, in one place so the README and the prompts agree. Exported for tests. */
 export const SOURCES = {
@@ -227,14 +243,9 @@ async function voices(): Promise<{ have: string[]; preferred?: string }> {
   } catch { return { have: [] }; }
 }
 
-/** The preset introduces itself in two sentences, spoken in the chosen voice. Needs the brain and the mouth. */
-async function sample(preset: string, name: string, user: string, voice: string, adult: boolean): Promise<void> {
-  const models = await (await fetch(`${BRAIN}/v1/models`, { signal: AbortSignal.timeout(3000) })).json() as { data: { id: string }[] };
-  const r = await fetch(`${BRAIN}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000),
-    body: JSON.stringify({ model: models.data[0]!.id, temperature: 0.8, max_tokens: 120, messages: [
-      { role: "system", content: presetText(preset, { name, user, adult }) + "\n\nThis is spoken aloud: plain speech, no markdown or emoji." },
-      { role: "user", content: `Introduce yourself to ${user} in two short sentences, in character.` }] }) });
-  const text = String(((await r.json()) as any).choices[0].message.content ?? "").trim();
+/** The preset's fixed sample line, spoken in the chosen voice. Needs only the mouth. */
+async function sample(preset: string, name: string, user: string, voice: string): Promise<void> {
+  const text = sampleLine(preset, name, user);
   console.log(`  ${preset}: "${text}"`);
   const wav = await fetch(`${MOUTH}/v1/audio/speech`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(120_000),
     body: JSON.stringify({ model: "qwen3-tts", input: text, voice, response_format: "wav" }) });
@@ -269,7 +280,7 @@ async function setupPersona(): Promise<boolean> {
   if (!flag("yes") && ask("Hear each one introduce itself first? (y/n)", "n").toLowerCase().startsWith("y")) {
     for (const p of PRESETS) {
       if (ADULT_PRESETS.has(p) && !adult) { console.log(`  ${p}: skipped (adults only)`); continue; }
-      try { await sample(p, name, user, voice, adult); } catch (e) { console.log(`  ${p}: no sample (${String(e).slice(0, 80)}); the brain and the mouth must be running`); }
+      try { await sample(p, name, user, voice); } catch (e) { console.log(`  ${p}: no sample (${String(e).slice(0, 80)}); agent-voice must be running`); }
     }
   }
   // A personality of your own (text, or a Hermes key) is kept unless you pick a shipped one.
