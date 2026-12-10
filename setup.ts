@@ -279,9 +279,17 @@ async function setupPersona(): Promise<boolean> {
   }
 
   // Hermes's own personalities are offered too, as hermes:<key>, so a Hermes user keeps one source of truth.
+  // The shipped presets, plus the persona's own Hermes personality when it has one. Hermes's other personalities
+  // (mostly its built-in text-chat novelties) stay typeable as hermes:<key> but are not listed.
   const hermes = hermesPersonalities().map(k => `hermes:${k}`);
-  const choices = [...PRESETS, ...hermes];
-  console.log(`\nPersonalities:\n${choices.map((p, i) => `  ${i + 1}. ${p.padEnd(12)} ${DESCRIPTIONS[p] ?? (p.startsWith("hermes:") ? "from Hermes (~/.hermes/config.yaml)" : "")}${p === DEFAULT_PRESET ? " (the default)" : ""}`).join("\n")}`);
+  const oldHermes = typeof old.personality === "object" && old.personality?.hermes ? `hermes:${old.personality.hermes}` : null;
+  const choices = [...PRESETS, ...(oldHermes ? [oldHermes] : [])];
+  const label = (p: string) => (p.startsWith("hermes:") ? p.slice(7) : p);
+  const width = Math.max(12, ...choices.map(p => label(p).length));
+  const about = (p: string) => p.startsWith("hermes:") ? `your own, from Hermes${hermes.includes(p) ? "" : " (missing on this Mac)"} (current)`
+    : `${DESCRIPTIONS[p] ?? ""}${p === DEFAULT_PRESET ? " (the default)" : ""}`;
+  console.log(`\nPersonalities:\n${choices.map((p, i) => `  ${i + 1}. ${label(p).padEnd(width)} ${about(p)}`).join("\n")}`);
+  if (hermes.some(h => h !== oldHermes)) console.log("  Or type hermes:<name> for another personality from ~/.hermes/config.yaml.");
   let adult = flag("adult") || old.adult === true;
   if (!flag("yes") && ask("Hear each one introduce itself first? (y/n)", "n").toLowerCase().startsWith("y")) {
     for (const p of choices) {
@@ -290,11 +298,10 @@ async function setupPersona(): Promise<boolean> {
     }
   }
   // Your own text is kept unless you pick a listed one; a Hermes key shows as hermes:<key>.
-  const oldHermes = typeof old.personality === "object" && old.personality?.hermes ? `hermes:${old.personality.hermes}` : null;
   const custom = typeof old.personality === "string" && !PRESETS.includes(old.personality);
-  const current = custom ? "keep" : oldHermes ?? (typeof old.personality === "string" ? old.personality : DEFAULT_PRESET);
+  const current = custom ? "keep" : (oldHermes ? label(oldHermes) : null) ?? (typeof old.personality === "string" ? old.personality : DEFAULT_PRESET);
   const pickP = arg("personality") ?? ask(custom ? "Personality (number or name; Enter keeps your own)" : "Personality (number or name)", current);
-  const picked = choices[Number(pickP) - 1] ?? pickP;
+  const picked = choices[Number(pickP) - 1] ?? choices.find(c => label(c) === pickP) ?? pickP;   // a listed Hermes one by its shown name too
   let personality: string | { hermes: string };
   if (pickP === "keep" && custom) personality = old.personality;
   // Keeping the persona's own Hermes personality is always allowed, even where this machine's Hermes lacks it
