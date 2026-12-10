@@ -17,6 +17,7 @@ import { homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { ADULT_PRESETS, DEFAULT_PRESET, PERSONA, PERSONA_FILE, PRESETS, STATE_DIR, hermesPersonalities } from "./config.ts";
 import { brainModel, qwenStream, systemFor } from "./brain.ts";
+import { synthesizeReply } from "./mouth.ts";   // not talk.ts: that one traps Ctrl-C, and setup must not
 
 // Without a trailing slash, so "${BRAIN}/v1/models" is always one slash.
 const base = (v: string | undefined, d: string) => (v ?? d).replace(/\/+$/, "");
@@ -249,12 +250,12 @@ export async function previewText(preset: string, name: string, user: string, vo
 
 async function sample(preset: string, name: string, user: string, voice: string, adult: boolean): Promise<void> {
   const text = await previewText(preset, name, user, voice, adult);
-  console.log(`  ${preset}: "${printable(text)}"`);
-  const wav = await fetch(`${MOUTH}/v1/audio/speech`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(120_000),
-    body: JSON.stringify({ model: "qwen3-tts", input: text, voice, response_format: "wav" }) });
-  if (!wav.ok) { console.log(`  (could not speak it: mouth ${wav.status})`); return; }
+  console.log(`  ${preset.replace(/^hermes:/, "")}: "${printable(text)}"`);   // the name the list shows
+  // The talk loop's own speech call: one retry, then sentence by sentence if the mouth refuses the whole sample.
+  let wav: Uint8Array;
+  try { wav = (await synthesizeReply(text, voice)).wav; } catch (e) { console.log(`  (could not speak it: ${printable(String(e).slice(0, 80))})`); return; }
   const f = join(tmpdir(), `agent-talk-sample-${crypto.randomUUID()}.wav`);
-  writeFileSync(f, new Uint8Array(await wav.arrayBuffer()), { mode: 0o600 });
+  writeFileSync(f, wav, { mode: 0o600 });
   try { await Bun.spawn(["afplay", f]).exited; } finally { rmSync(f, { force: true }); }
 }
 
@@ -293,8 +294,9 @@ async function setupPersona(): Promise<boolean> {
   let adult = flag("adult") || old.adult === true;
   if (!flag("yes") && ask("Hear each one introduce itself first? (y/n)", "n").toLowerCase().startsWith("y")) {
     for (const p of choices) {
-      if (ADULT_PRESETS.has(p) && !adult) { console.log(`  ${p}: skipped (adults only)`); continue; }
-      try { await sample(p, name, user, voice, adult); } catch (e) { const empty = /empty reply/.test(String(e)); console.log(`  ${p}: no sample (${printable(String(e).slice(0, 80))})${empty ? "; try again" : "; the brain and the mouth must be running"}`); }
+      // Every listed personality plays, adults-only ones too: a two-sentence hello is not explicit, and choosing one
+      // still asks for the adult confirmation below.
+      try { await sample(p, name, user, voice, true); } catch (e) { const empty = /empty reply/.test(String(e)); console.log(`  ${p}: no sample (${printable(String(e).slice(0, 80))})${empty ? "; try again" : "; the brain and the mouth must be running"}`); }
     }
   }
   // Your own text is kept unless you pick a listed one; a Hermes key shows as hermes:<key>.
