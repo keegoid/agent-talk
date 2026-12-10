@@ -31,6 +31,8 @@ const SCRIPTS: Record<string, string> = { talk: "talk.ts", phone: "phone.ts", se
 /** The command line as a plan: which script, with which arguments and environment. Exported for tests. */
 export function plan(argv: string[], env: Record<string, string | undefined> = process.env):
   { script: string; args: string[]; env: Record<string, string | undefined> } | { error: string } {
+  // --help anywhere is help, never the start of an interactive run, and never taken as a flag's value.
+  if (argv.includes("--help") || argv.includes("-h")) return { error: USAGE };
   const rest = [...argv];
   let profile: string | undefined;
   const at = rest.indexOf("--profile");
@@ -40,8 +42,7 @@ export function plan(argv: string[], env: Record<string, string | undefined> = p
     rest.splice(at, 2);
   }
   const cmd = rest.shift();
-  // --help anywhere is help, never the start of an interactive run.
-  if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h" || rest.includes("--help") || rest.includes("-h")) return { error: USAGE };
+  if (!cmd || cmd === "help") return { error: USAGE };
   const script = Object.hasOwn(SCRIPTS, cmd) ? SCRIPTS[cmd] : undefined;   // never an inherited name like toString
   if (!script) return { error: `unknown command "${cmd}"\n${USAGE}` };
   let args = rest;

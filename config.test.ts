@@ -147,6 +147,7 @@ test("agent-talk maps each command to its script, and a profile to its persona f
     expect(plan([], {}).error).toContain("usage");
     expect(plan(["persona", "--help"], {}).error).toContain("usage");                     // help, never an interactive run
     expect(plan(["talk", "-h"], {}).error).toContain("usage");
+    expect(plan(["persona", "--profile", "--help"], {}).error).toContain("usage");          // not taken as the folder
     expect(plan([], {}).error).toContain("blackmarket, companion, guide, unfiltered, or hermes:<name>");
     expect(plan(["dance"], {}).error).toContain('unknown command "dance"');
     expect(plan(["--profile", join(dir, "nope"), "talk"], {}).error).toContain("profile folder not found");
@@ -311,4 +312,22 @@ test("the picker lists the presets and the persona's own Hermes personality, not
     expect(plain).toContain("4. unfiltered");
     expect(plain).not.toContain("5.");                                                             // no Hermes line without one
   } finally { rmSync(fake, { recursive: true, force: true }); }
+});
+
+test("a --yes switch prints no voice menu even when the mouth lists voices; an interactive run does", () => {
+  const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agent-talk-voices-"));
+  const mouth = Bun.serve({ port: 0, fetch: () => Response.json({ voices: ["alpha_voice", "beta_voice"] }) });
+  try {
+    const file = join(dir, "persona.json");
+    writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "alpha_voice", personality: "guide" }));
+    const env = { ...process.env, AGENT_TALK_PERSONA: file, AGENT_TALK_HOME: join(dir, "state"), AGENT_TALK_MOUTH: `http://127.0.0.1:${mouth.port}` };
+    const quiet = Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--yes", "--dry-run", "--personality", "companion"], { env }).stdout.toString();
+    expect(quiet).not.toContain("Voices in agent-voice");
+    expect(quiet).toContain('"personality":"companion"');
+    const menu = Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--dry-run"], { env, stdin: new Blob(["\n\n\nn\n\n"]) }).stdout.toString();
+    expect(menu).toContain("2. beta_voice");
+  } finally { mouth.stop(true); rmSync(dir, { recursive: true, force: true }); }
 });
