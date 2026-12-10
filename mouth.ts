@@ -8,17 +8,17 @@ import { wavFile } from "./ptt.ts";
 const MOUTH = process.env.AGENT_TALK_MOUTH ?? "http://127.0.0.1:8880";
 
 /** Speak one sentence: returns the WAV bytes and how long synthesis took. */
-export async function synthesize(text: string, retried = false, voice: string): Promise<{ wav: Uint8Array; ms: number }> {
+export async function synthesize(text: string, retried = false, voice: string, signal?: AbortSignal): Promise<{ wav: Uint8Array; ms: number }> {
   const t0 = performance.now();
   const r = await fetch(`${MOUTH}/v1/audio/speech`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: "qwen3-tts", input: text, voice, response_format: "wav" }),
+    body: JSON.stringify({ model: "qwen3-tts", input: text, voice, response_format: "wav" }), signal,
   });
   if (!r.ok) {
     const detail = await r.text();
     // One rare bad sample (cut short or overlong) is worth one more try; a second failure is reported.
-    if (r.status >= 500 && !retried) return synthesize(text, true, voice);
+    if (r.status >= 500 && !retried) return synthesize(text, true, voice, signal);
     throw new Error(`mouth ${r.status}: ${detail}`);
   }
   return { wav: new Uint8Array(await r.arrayBuffer()), ms: performance.now() - t0 };
@@ -73,11 +73,12 @@ export function cutSentences(buffer: string): [string[], string] {
  * reply "suspiciously short audio" twice), so then the reply is made sentence by sentence and joined: a few
  * voice shifts beat losing the reply. Mono 16-bit, as agent-voice speaks.
  */
-export async function synthesizeReply(text: string, voice: string): Promise<{ wav: Uint8Array; ms: number }> {
-  try { return await synthesize(text, false, voice); } catch (e) {
+/** `signal` bounds the whole reply, retries and sentence-by-sentence fallback included. */
+export async function synthesizeReply(text: string, voice: string, signal?: AbortSignal): Promise<{ wav: Uint8Array; ms: number }> {
+  try { return await synthesize(text, false, voice, signal); } catch (e) {
     // Only agent-voice's refusal of a bad sample ("suspiciously short/long audio", a 502) is worth splitting; a dead
     // mouth, a gateway error or a bad request fails at once rather than multiplying calls.
-    if (!/mouth 502: .*suspiciously (short|long)/.test(String(e))) throw e;
+    if (signal?.aborted || !/mouth 502: .*suspiciously (short|long)/.test(String(e))) throw e;
     const [done, rest] = cutSentences(text + " ");
     const parts = [...done, rest].map(s => s.trim()).filter(Boolean);
     if (parts.length < 2) throw e;
@@ -85,7 +86,8 @@ export async function synthesizeReply(text: string, voice: string): Promise<{ wa
     const t0 = performance.now();
     const clips: Clip[] = [];
     for (const p of parts) {
-      try { clips.push(wavClip((await synthesize(p, false, voice)).wav)); }
+      if (signal?.aborted) throw signal.reason;
+      try { clips.push(wavClip((await synthesize(p, false, voice, signal)).wav)); }
       catch (err) { console.error(`      mouth: skipped "${p.slice(0, 60)}": ${String(err).slice(0, 100)}`); } // the rest still plays
     }
     if (!clips.length || clips.some(c => c.channels !== 1 || c.rate !== clips[0]!.rate)) throw e;

@@ -253,7 +253,8 @@ async function sample(preset: string, name: string, user: string, voice: string,
   console.log(`  ${preset.replace(/^hermes:/, "")}: "${printable(text)}"`);   // the name the list shows
   // The talk loop's own speech call: one retry, then sentence by sentence if the mouth refuses the whole sample.
   let wav: Uint8Array;
-  try { wav = (await synthesizeReply(text, voice)).wav; } catch (e) { console.log(`  (could not speak it: ${printable(String(e).slice(0, 80))})`); return; }
+  // A stalled mouth never hangs setup: the whole sample has two minutes.
+  try { wav = (await synthesizeReply(text, voice, AbortSignal.timeout(120_000))).wav; } catch (e) { console.log(`  (could not speak it: ${printable(String(e).slice(0, 80))})`); return; }
   const f = join(tmpdir(), `agent-talk-sample-${crypto.randomUUID()}.wav`);
   writeFileSync(f, wav, { mode: 0o600 });
   try { await Bun.spawn(["afplay", f]).exited; } finally { rmSync(f, { force: true }); }
