@@ -277,7 +277,7 @@ async function setupPersona(): Promise<boolean> {
   if (!flag("yes") && ask("Hear each one introduce itself first? (y/n)", "n").toLowerCase().startsWith("y")) {
     for (const p of PRESETS) {
       if (ADULT_PRESETS.has(p) && !adult) { console.log(`  ${p}: skipped (adults only)`); continue; }
-      try { await sample(p, name, user, voice, adult); } catch (e) { console.log(`  ${p}: no sample (${String(e).slice(0, 80)}); the brain and the mouth must be running`); }
+      try { await sample(p, name, user, voice, adult); } catch (e) { const empty = /empty reply/.test(String(e)); console.log(`  ${p}: no sample (${String(e).slice(0, 80)})${empty ? "; try again" : "; the brain and the mouth must be running"}`); }
     }
   }
   // A personality of your own (text, or a Hermes key) is kept unless you pick a shipped one.
