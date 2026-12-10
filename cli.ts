@@ -12,16 +12,19 @@
  * Without --profile the persona is ~/.agent-talk/persona.json, as before. `bun link` in this folder puts
  * `agent-talk` on your PATH.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sharesDefaultState, stateDirFor } from "./state.ts";   // pure: loads no persona
+
+/** The shipped presets, read from personalities/ so the help never drifts from what ships. */
+const PRESET_NAMES = readdirSync(join(import.meta.dir, "personalities")).filter(f => f.endsWith(".md")).map(f => f.slice(0, -3)).sort();
 
 const USAGE = `usage: agent-talk [--profile <dir>] <talk|phone|setup|persona> [args]
   talk                  talk at the Mac          (--brain hermes|claude|codex, --selftest, --mic-check)
   phone                 talk from your phone
   setup                 check and install every piece
   persona               pick name, voice and personality
-  persona <personality> switch personality: a preset or hermes:<key>`;
+  persona <personality> switch personality only: ${PRESET_NAMES.join(", ")}, or hermes:<name>`;
 
 const SCRIPTS: Record<string, string> = { talk: "talk.ts", phone: "phone.ts", setup: "setup.ts", persona: "setup.ts" };
 
@@ -37,7 +40,8 @@ export function plan(argv: string[], env: Record<string, string | undefined> = p
     rest.splice(at, 2);
   }
   const cmd = rest.shift();
-  if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") return { error: USAGE };
+  // --help anywhere is help, never the start of an interactive run.
+  if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h" || rest.includes("--help") || rest.includes("-h")) return { error: USAGE };
   const script = Object.hasOwn(SCRIPTS, cmd) ? SCRIPTS[cmd] : undefined;   // never an inherited name like toString
   if (!script) return { error: `unknown command "${cmd}"\n${USAGE}` };
   let args = rest;

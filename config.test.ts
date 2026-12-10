@@ -145,6 +145,9 @@ test("agent-talk maps each command to its script, and a profile to its persona f
     expect(plan(["persona", "hermes:noir"], {}).args).toEqual(["--persona-only", "--personality", "hermes:noir", "--yes"]);
     expect(plan(["talk", "--profile", dir], {}).env.AGENT_TALK_PERSONA).toBe(join(dir, "persona.json"));   // flag after the command too
     expect(plan([], {}).error).toContain("usage");
+    expect(plan(["persona", "--help"], {}).error).toContain("usage");                     // help, never an interactive run
+    expect(plan(["talk", "-h"], {}).error).toContain("usage");
+    expect(plan([], {}).error).toContain("blackmarket, companion, guide, unfiltered, or hermes:<name>");
     expect(plan(["dance"], {}).error).toContain('unknown command "dance"');
     expect(plan(["--profile", join(dir, "nope"), "talk"], {}).error).toContain("profile folder not found");
     expect(plan(["--profile"], {}).error).toContain("needs a folder");
@@ -285,7 +288,9 @@ test("the picker lists the presets and the persona's own Hermes personality, not
     writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: { hermes: "mine" } }));
     const run = (...extra: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--yes", "--dry-run", ...extra],
       { env: { ...process.env, HOME: fake, AGENT_TALK_PERSONA: file, AGENT_TALK_HOME: join(fake, "state"), AGENT_TALK_MOUTH: "http://127.0.0.1:9" } });
-    const listed = run().stdout.toString();
+    const listed = Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--dry-run"],
+      { stdin: new Blob(["\n\nn\n\n"]), env: { ...process.env, HOME: fake, AGENT_TALK_PERSONA: file, AGENT_TALK_HOME: join(fake, "state"), AGENT_TALK_MOUTH: "http://127.0.0.1:9" } }).stdout.toString();
+    expect(run().stdout.toString()).not.toContain("Personalities:");                               // --yes switches without a menu
     expect(listed).toContain("5. mine");
     expect(listed).toContain("your own, from Hermes (current)");
     expect(listed).not.toContain("pirate");
@@ -301,7 +306,9 @@ test("the picker lists the presets and the persona's own Hermes personality, not
     }
     expect(run("--personality", "guide").stdout.toString()).toContain('"personality":"guide"');          // a typed preset name is the preset
     writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: "guide" }));
-    const plain = run().stdout.toString();
+    const plain = Bun.spawnSync(["bun", join(import.meta.dir, "setup.ts"), "--persona-only", "--dry-run"],
+      { stdin: new Blob(["\n\nn\n\n"]), env: { ...process.env, HOME: fake, AGENT_TALK_PERSONA: file, AGENT_TALK_HOME: join(fake, "state"), AGENT_TALK_MOUTH: "http://127.0.0.1:9" } }).stdout.toString();
+    expect(plain).toContain("4. unfiltered");
     expect(plain).not.toContain("5.");                                                             // no Hermes line without one
   } finally { rmSync(fake, { recursive: true, force: true }); }
 });
