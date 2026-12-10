@@ -299,9 +299,11 @@ async function setupPersona(): Promise<boolean> {
   }
   // Your own text is kept unless you pick a listed one; a Hermes key shows as hermes:<key>.
   const custom = typeof old.personality === "string" && !PRESETS.includes(old.personality);
-  const current = custom ? "keep" : (oldHermes ? label(oldHermes) : null) ?? (typeof old.personality === "string" ? old.personality : DEFAULT_PRESET);
+  // A listed Hermes personality defaults to its menu number: its bare name could also be a preset's or a number.
+  const current = custom ? "keep" : (oldHermes ? String(choices.indexOf(oldHermes) + 1) : null) ?? (typeof old.personality === "string" ? old.personality : DEFAULT_PRESET);
   const pickP = arg("personality") ?? ask(custom ? "Personality (number or name; Enter keeps your own)" : "Personality (number or name)", current);
-  const picked = choices[Number(pickP) - 1] ?? choices.find(c => label(c) === pickP) ?? pickP;   // a listed Hermes one by its shown name too
+  // A number, then a preset or hermes:<key> as typed, then a listed Hermes one by its shown name.
+  const picked = choices[Number(pickP) - 1] ?? (PRESETS.includes(pickP) || pickP.startsWith("hermes:") ? pickP : choices.find(c => label(c) === pickP) ?? pickP);
   let personality: string | { hermes: string };
   if (pickP === "keep" && custom) personality = old.personality;
   // Keeping the persona's own Hermes personality is always allowed, even where this machine's Hermes lacks it

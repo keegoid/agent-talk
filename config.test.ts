@@ -293,6 +293,13 @@ test("the picker lists the presets and the persona's own Hermes personality, not
     expect(listed).toContain('"personality":{"hermes":"mine"}');                                   // Enter keeps it
     expect(run("--personality", "mine").stdout.toString()).toContain('"personality":{"hermes":"mine"}'); // by its shown name
     expect(run("--personality", "hermes:pirate").stdout.toString()).toContain('"personality":{"hermes":"pirate"}'); // unlisted, typed
+    // A Hermes personality named like a preset, or like a menu number, is still kept on Enter.
+    writeFileSync(join(fake, ".hermes", "config.yaml"), "agent:\n  personalities:\n    guide: Mine.\n    \"2\": Two.\n");
+    for (const key of ["guide", "2"]) {
+      writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: { hermes: key } }));
+      expect(run().stdout.toString()).toContain(`"personality":{"hermes":"${key}"}`);
+    }
+    expect(run("--personality", "guide").stdout.toString()).toContain('"personality":"guide"');          // a typed preset name is the preset
     writeFileSync(file, JSON.stringify({ name: "Ada", user: "Sam", voice: "v", personality: "guide" }));
     const plain = run().stdout.toString();
     expect(plain).not.toContain("5.");                                                             // no Hermes line without one
