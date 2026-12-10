@@ -13,6 +13,7 @@
  * `agent-talk` on your PATH.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 const USAGE = `usage: agent-talk [--profile <dir>] <talk|phone|setup|persona> [args]
@@ -54,6 +55,8 @@ export function plan(argv: string[], env: Record<string, string | undefined> = p
     let raw: any;
     try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { return { error: need }; }
     if (typeof raw?.home !== "string" || !raw.home.trim()) return { error: need };
+    const h = raw.home.trim(), home = resolve(dir, h === "~" ? homedir() : h.startsWith("~/") ? join(homedir(), h.slice(2)) : h);
+    if (home === join(homedir(), ".agent-talk") || home === homedir()) return { error: `${need}; "${h}" is the default install's state` };
     out.AGENT_TALK_PERSONA = file;
   }
   return { script, args, env: out };

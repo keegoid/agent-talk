@@ -207,3 +207,17 @@ test("a profile must name its own state folder, and a relative one is from the p
     expect(out).toBe(join(dir, "state"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a profile may not point its home at the default install's state", () => {
+  const { plan } = require("./cli.ts");
+  const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+  const { tmpdir, homedir } = require("node:os");
+  const { join } = require("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agent-talk-default-"));
+  try {
+    for (const home of ["~/.agent-talk", "~/.agent-talk/", join(homedir(), ".agent-talk"), "~"]) {
+      writeFileSync(join(dir, "persona.json"), JSON.stringify({ home }));
+      expect(plan(["--profile", dir, "phone"], {}).error).toContain("default install's state");
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
