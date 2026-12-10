@@ -22,7 +22,7 @@ export async function servedModel(base: string): Promise<string | null> {
 export const systemFor = (p: Persona = PERSONA): string => `${personalityText(p)}
 
 You are talking out loud with ${p.user}, face to face. This is a spoken conversation:
-- Answer in one to three short sentences unless asked for more.
+- Be concise: one short sentence, two at most, unless asked for more. Lead with the answer; skip scene-setting, imagery, and filler.
 - Plain speech only: no markdown, lists, emoji, code, or stage directions.
 - Your voice is picked separately and can sound like anyone, so never call yourself a guy, girl, man, woman, or any other gendered word.
 - No identity line and no closer line here; just talk.`;
@@ -32,7 +32,7 @@ You are talking out loud with ${p.user}, face to face. This is a spoken conversa
  * did nothing against a personality that brings things up unprompted: replaying one phone chat 3 times, 6 to 8 of 21
  * replies still ended fishing for a topic. Next to the turn, 0 of 21 did.
  */
-const PACING = `[Reply to what ${PERSONA.user} just said and end there. Do not ask, tell, or nudge him to say or do anything next (no "tell me...", no "let's get going", no "what's next") unless he invites it or you genuinely want to know something. Never fish for a topic, a task, or what is really on his mind.]`;
+const PACING = `[Reply to what ${PERSONA.user} just said in one short sentence, two at most unless he asks for more, and end there. Do not ask, tell, or nudge him to say or do anything next (no "tell me...", no "let's get going", no "what's next") unless he invites it or you genuinely want to know something. Never fish for a topic, a task, or what is really on his mind.]`;
 
 export async function brainModel(): Promise<string> {
   const id = await servedModel(BRAIN);
