@@ -12,9 +12,9 @@
  * Without --profile the persona is ~/.agent-talk/persona.json, as before. `bun link` in this folder puts
  * `agent-talk` on your PATH.
  */
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { sharesDefaultState, stateDirFor } from "./config.ts";
 
 const USAGE = `usage: agent-talk [--profile <dir>] <talk|phone|setup|persona> [args]
   talk                  talk at the Mac          (--brain hermes|claude|codex, --selftest, --mic-check)
@@ -54,11 +54,10 @@ export function plan(argv: string[], env: Record<string, string | undefined> = p
     const need = `a profile needs ${file} with its own state folder, e.g. { "home": "~/.${dir.split("/").pop()}-talk" }`;
     let raw: any;
     try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { return { error: need }; }
-    if (typeof raw?.home !== "string" || !raw.home.trim()) return { error: need };
-    const h = raw.home.trim(), home = resolve(dir, h === "~" ? homedir() : h.startsWith("~/") ? join(homedir(), h.slice(2)) : h);
-    // Real paths on both sides, so a symlink or another spelling of the default folder is caught too.
-    const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
-    if ([join(homedir(), ".agent-talk"), homedir()].map(real).includes(real(home))) return { error: `${need}; "${h}" is the default install's state` };
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: need };
+    // The exact folder this launch would use ($AGENT_TALK_HOME included), checked once, by the resolver config uses.
+    const state = stateDirFor(file, raw, env);
+    if (sharesDefaultState(state)) return { error: `${need}; it would use ${state}, the default install's state` };
     out.AGENT_TALK_PERSONA = file;
   }
   return { script, args, env: out };

@@ -23,19 +23,37 @@
  *   "workNotes": "Extra context for Work mode, e.g. what speech-to-text tends to mangle."
  * }
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 
 export const HOME = homedir();
 const expand = (p: string) => (p === "~" ? HOME : p.startsWith("~/") ? join(HOME, p.slice(2)) : p);
+const DEFAULT_HOME = join(HOME, ".agent-talk");
+
+/**
+ * The one place the state folder is decided: $AGENT_TALK_HOME, else the persona's "home" (relative to the persona
+ * file, never to where you launched), else ~/.agent-talk. The CLI checks a profile with this same function, so the
+ * folder it approves is the folder a launch uses.
+ */
+export function stateDirFor(personaFile: string | null, raw: Record<string, unknown>, env: Record<string, string | undefined> = process.env): string {
+  const fromEnv = env.AGENT_TALK_HOME?.trim();
+  if (fromEnv) return resolve(expand(fromEnv));
+  const h = typeof raw.home === "string" ? raw.home.trim() : "";
+  return h && personaFile ? resolve(dirname(resolve(personaFile)), expand(h)) : DEFAULT_HOME;
+}
+
+/** Whether a state folder is the default install's, or home itself; compared on real paths, so an alias counts. */
+export function sharesDefaultState(dir: string): boolean {
+  const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  return [DEFAULT_HOME, HOME].map(real).includes(real(dir));
+}
+
 /** The persona file this run uses. */
-export const PERSONA_FILE = process.env.AGENT_TALK_PERSONA ?? join(process.env.AGENT_TALK_HOME ?? join(HOME, ".agent-talk"), "persona.json");
+export const PERSONA_FILE = process.env.AGENT_TALK_PERSONA ?? join(stateDirFor(null, {}), "persona.json");
 const RAW: Record<string, unknown> = existsSync(PERSONA_FILE) ? JSON.parse(readFileSync(PERSONA_FILE, "utf8")) : {};
 /** State: the phone CA and certificates, the phone token, cues and logs. Owner-only. A persona may name its own. */
-export const STATE_DIR = process.env.AGENT_TALK_HOME ?? (typeof RAW.home === "string" && RAW.home.trim()
-  ? resolve(dirname(resolve(PERSONA_FILE)), expand(RAW.home))   // relative to the persona file, never to where you launched
-  : join(HOME, ".agent-talk"));
+export const STATE_DIR = stateDirFor(PERSONA_FILE, RAW);
 
 export type Persona = {
   name: string;

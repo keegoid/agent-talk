@@ -224,3 +224,26 @@ test("a profile may not point its home at the default install's state", () => {
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("one resolver decides the state folder, and the CLI checks the folder a launch would really use", () => {
+  const { stateDirFor, sharesDefaultState } = require("./config.ts");
+  const { plan } = require("./cli.ts");
+  const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+  const { tmpdir, homedir } = require("node:os");
+  const { join } = require("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agent-talk-resolver-"));
+  try {
+    const file = join(dir, "persona.json");
+    expect(stateDirFor(file, { home: " ~/state " }, {})).toBe(join(homedir(), "state"));         // trimmed before ~ is expanded
+    expect(stateDirFor(file, { home: "state" }, {})).toBe(join(dir, "state"));
+    expect(stateDirFor(file, { home: "state" }, { AGENT_TALK_HOME: " /tmp/x " })).toBe("/tmp/x");
+    expect(sharesDefaultState(join(homedir(), ".agent-talk", "."))).toBe(true);
+    writeFileSync(file, JSON.stringify({ home: "state" }));
+    expect(plan(["--profile", dir, "talk"], { AGENT_TALK_HOME: join(homedir(), ".agent-talk") }).error).toContain("default install's state");
+    expect(plan(["--profile", dir, "talk"], { AGENT_TALK_HOME: "~/.agent-talk" }).error).toContain("default install's state");
+    writeFileSync(file, JSON.stringify({ name: "Ada" }));                                         // no home, but a separate env home is fine
+    expect(plan(["--profile", dir, "talk"], { AGENT_TALK_HOME: join(dir, "elsewhere") }).env.AGENT_TALK_PERSONA).toBe(file);
+    writeFileSync(file, "[]");
+    expect(plan(["--profile", dir, "talk"], {}).error).toContain("needs");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
