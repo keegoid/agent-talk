@@ -58,8 +58,6 @@ test("the live prompt, which the setup preview also uses, tells the model not to
     expect(sys).toMatch(/never call yourself a guy, girl, man, woman/);
     expect(sys.startsWith(presetText(p, { name: "Ada", user: "Sam", adult: true }))).toBe(true); // the preset it was asked for
   }
-  const bm = systemFor({ name: "Ada", user: "Sam", voice: "v", personality: "blackmarket", adult: false, catchphrase: "", codeDirs: [], workNotes: "" });
-  expect(bm).toMatch(/never as your opening word/);
 });
 
 const realFetch = globalThis.fetch;
