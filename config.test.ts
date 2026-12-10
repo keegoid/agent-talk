@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ADULT_PRESETS, DEFAULT_PRESET, PRESETS, personalityText, presetText } from "./config.ts";
-import { DESCRIPTIONS, SAMPLES, plistXml, sampleLine } from "./setup.ts";
+import { DESCRIPTIONS, plistXml } from "./setup.ts";
+import { systemFor } from "./talk.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,15 +51,10 @@ test("setup's LaunchAgent is a valid plist, with odd characters in arguments esc
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("each preset has a fixed sample line: names filled in, no gendered words, no opening swear", () => {
+test("the live prompt, which the setup preview also uses, never lets the model gender itself", () => {
   for (const p of PRESETS) {
-    expect(SAMPLES[p]).toBeTruthy();
-    const line = sampleLine(p, "Ada", "Sam");
-    expect(line).toContain("Ada");
-    expect(line).not.toMatch(/\{name\}|\{user\}/);
-    expect(line).not.toMatch(/\b(guy|girl|man|woman|he|she|him|her|dude|lady)\b/i);
-    expect(line).not.toMatch(/^\W*(fuck|shit|hell)\b/i);
+    const sys = systemFor({ name: "Ada", user: "Sam", voice: "fig_warm_deadpan", personality: p, adult: true, catchphrase: "", codeDirs: [], workNotes: "" });
+    expect(sys).toContain("You are talking out loud with Sam");
+    expect(sys).toMatch(/never call yourself a guy, girl, man, woman/);
   }
-  expect(sampleLine("companion", "{user}bot", "Sam")).toContain("I'm {user}bot");
-  expect(sampleLine("toString", "Ada", "Sam")).toBe("I'm Ada.");
 });
