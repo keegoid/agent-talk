@@ -166,13 +166,15 @@ Ears and mouth stay on your Mac whichever brain thinks; only the transcribed wor
 
 The certificate authority is created on your Mac, stays in `~/.agent-talk`, and is name-constrained to private addresses, so it cannot vouch for any real website.
 
-**Away from home (Tailscale).** To talk from anywhere on your tailnet instead, let [Tailscale Serve](https://tailscale.com/kb/1312/serve) do the HTTPS: run `tailscale serve --bg 8444` (tailnet only, never Funnel), then start the phone server with your Serve address:
+**Away from home (Tailscale).** To talk from anywhere on your tailnet (over 5G, say), give the phone server your Mac's MagicDNS name:
 
 ```bash
-AGENT_TALK_TAILNET_ORIGIN=https://<mac>.<tailnet>.ts.net AGENT_TALK_PHONE_PORT=8444 bun phone.ts
+agent-talk phone --tailnet <mac>.<tailnet>.ts.net
 ```
 
-In this mode the server listens on `127.0.0.1` only, skips the local certificate (and refuses `--setup`), checks request origins against the Serve address, and still needs the token from the link. The address must be a bare `https://…ts.net` origin; anything else is refused at startup.
+Leave the name out and it is read from `tailscale status`. This points [Tailscale Serve](https://tailscale.com/kb/1312/serve) at port 8444 (tailnet only; it refuses to start if Funnel is on or Serve already serves something else there) and starts the server, which prints the talk link and QR. If the server already runs in the background, `agent-talk phone --tailnet --link` prints just the link and QR. The name must be this Mac's own (Serve only configures this Mac).
+
+In this mode the server listens on `127.0.0.1` only, skips the local certificate (and refuses `--setup`), checks request origins against the Serve address, and still needs the token from the link. Setting `AGENT_TALK_TAILNET_ORIGIN=https://<mac>.<tailnet>.ts.net` instead of the flag also works, for launchd: it leaves Serve to you and keeps port 8443 unless `AGENT_TALK_PHONE_PORT` is set; that form must be a bare `https://…ts.net` origin and is refused at startup otherwise.
 
 ## Safety
 
