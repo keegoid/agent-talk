@@ -466,18 +466,24 @@ const CA_PAGE = `<!doctype html><meta name="viewport" content="width=device-widt
 <li>Open the talk link the Mac printed (the whole thing, including the part after #) and add it to your home screen.</li>
 </ol></body>`;
 
+/**
+ * The Tailscale Serve origin, checked on the raw text: URL parsing would quietly drop a ":443" and collapse "/x/..",
+ * so a value with either would pass a check made after it.
+ */
 export function tailnetOrigin(value: string): string {
-  const u = new URL(value);
-  if (u.protocol !== "https:" || !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(u.hostname)
-      || u.port || u.username || u.password || u.pathname !== "/" || u.search || u.hash) {
-    throw new Error("Expected a private Tailscale Serve HTTPS origin on port 443");
+  if (!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net\/?$/.test(value)) {
+    throw new Error(`AGENT_TALK_TAILNET_ORIGIN must be a bare https://<host>.<tailnet>.ts.net origin (lowercase, no port or path); got ${JSON.stringify(value)}`);
   }
-  return u.origin;
+  return new URL(value).origin;
+}
+
+/** Tailnet mode is on whenever the variable is set; set but empty or malformed stops startup, never falls back to the LAN. */
+export function tailnetMode(env: string | undefined): string | undefined {
+  return env === undefined ? undefined : tailnetOrigin(env);
 }
 
 if (import.meta.main) {
-  const external = process.env.AGENT_TALK_TAILNET_ORIGIN;
-  const remoteOrigin = external ? tailnetOrigin(external) : undefined;
+  const remoteOrigin = tailnetMode(process.env.AGENT_TALK_TAILNET_ORIGIN);
   const setup = process.argv.includes("--setup");
   if (remoteOrigin && setup) throw new Error("Local CA setup is not available in Tailscale mode");
   await preflight();
