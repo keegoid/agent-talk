@@ -18,7 +18,7 @@
  * is never sent over the network). Uploads are capped, decoded in a sandboxed way, and deleted.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { renderUnicodeCompact } from "uqr";
@@ -292,7 +292,6 @@ const SECURITY_HEADERS = {
 
 const PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="generator" content="agent-talk">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#111">
 <title>__NAME__</title>
@@ -521,15 +520,32 @@ export function serveState(status: any, origin: string, port: number): "ok" | "m
 }
 
 /** Point Tailscale Serve (tailnet only, never Funnel) at our port, unless it already is. */
+function serveNow(origin: string, port: number) {
+  return serveState(JSON.parse(run(["tailscale", "serve", "status", "--json"]) || "{}"), origin, port);
+}
+
+/** Point Tailscale Serve at our port unless it already is; call after a serveNow() check that found no conflict. */
 function ensureServe(origin: string, port: number): void {
-  const state = serveState(JSON.parse(run(["tailscale", "serve", "status", "--json"]) || "{}"), origin, port);
+  const state = serveNow(origin, port);
   if (typeof state === "object") throw new Error(state.conflict);
   if (state === "missing") { run(["tailscale", "serve", "--bg", String(port)]); console.log(`  Tailscale Serve: ${origin} → 127.0.0.1:${port} (tailnet only)`); }
 }
 
-/** Whether a page is this server's talk page (the --link check that the port really is ours). Exported for tests. */
-export function isOurPage(html: string): boolean {
-  return html.includes('<meta name="generator" content="agent-talk">');
+/**
+ * Proof that a server holds the phone key without the key ever being sent: it answers a fresh nonce with an HMAC of
+ * it keyed by the token, which a stand-in listener on the port cannot make. Exported for tests.
+ */
+export function keyProof(secret: string, nonce: string): string {
+  return createHmac("sha256", secret).update(`agent-talk-link:${nonce}`).digest("hex");
+}
+
+/** Whether the server on this port holds our key: the --link check before a key goes into a QR. Exported for tests. */
+export async function holdsKey(url: string, secret: string): Promise<boolean> {
+  const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex");
+  const got = await fetch(url, { method: "POST", body: nonce, redirect: "manual", tls: { rejectUnauthorized: false }, signal: AbortSignal.timeout(3000) })
+    .then(r => r.ok ? r.text() : "").catch(() => "");
+  const want = Buffer.from(keyProof(secret, nonce));
+  return got.length === want.length && timingSafeEqual(Buffer.from(got), want);
 }
 
 /**
@@ -570,11 +586,16 @@ if (import.meta.main) {
       const state = serveState(JSON.parse(run(["tailscale", "serve", "status", "--json"]) || "{}"), remoteOrigin, PORT);
       if (state !== "ok") { console.error(typeof state === "object" ? state.conflict : `Tailscale Serve is not pointing ${remoteOrigin} at port ${PORT}; start the server with --tailnet first`); process.exit(1); }
     }
-    const page = await fetch(`${remoteOrigin ? "http" : "https"}://127.0.0.1:${PORT}/`, { tls: { rejectUnauthorized: false }, signal: AbortSignal.timeout(3000) })
-      .then(r => r.text()).catch(() => "");
-    if (!isOurPage(page)) { console.error(`No agent-talk server is answering on port ${PORT}; start it first.`); process.exit(1); }
     if (!existsSync(join(STATE_DIR, "token"))) { console.error("No phone token yet: start the server once first."); process.exit(1); }
-    showLink(talkLink(token(), ip)); process.exit(0);
+    const key = token();
+    if (!await holdsKey(`${remoteOrigin ? "http" : "https"}://127.0.0.1:${PORT}/whoami`, key)) {
+      console.error(`No agent-talk server holding this key is answering on port ${PORT}; start it first.`); process.exit(1);
+    }
+    showLink(talkLink(key, ip)); process.exit(0);
+  }
+  if (manageServe && remoteOrigin) {   // before binding: never listen while Funnel or another handler could route to us
+    const state = serveNow(remoteOrigin, PORT);
+    if (typeof state === "object") { console.error(state.conflict); process.exit(1); }
   }
   await preflight();
   const voiceNote = await checkVoice();
@@ -602,6 +623,7 @@ if (import.meta.main) {
         new Response(body, { ...init, headers: { ...SECURITY_HEADERS, ...(init.headers as Record<string, string> ?? {}) } });
       if (pathname === "/" && req.method === "GET") return h(PAGE.replace("__BRAINS__", () => JSON.stringify(BRAINS)).replace("__NAME__", () => Bun.escapeHTML(PERSONA.name)), { headers: { "content-type": "text/html; charset=utf-8" } });
       if (!sameOrigin(req, remoteOrigin)) return h("forbidden", { status: 403 });
+      if (pathname === "/whoami" && req.method === "POST") return h(keyProof(secret, (await req.text()).slice(0, 64)));
       if (!authorized(req, secret)) return h("unauthorized", { status: 401 });
       const session = (req.headers.get("x-agent-session") ?? "").slice(0, 64) || "default";
       if (pathname === "/hello") return h(hello, { headers: { "content-type": "audio/wav" } });
