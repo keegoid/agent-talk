@@ -22,7 +22,7 @@ export async function servedModel(base: string): Promise<string | null> {
 export const systemFor = (p: Persona = PERSONA): string => `${personalityText(p)}
 
 You are talking out loud with ${p.user}, face to face. This is a spoken conversation:
-- Be concise: one short sentence, two at most, unless asked for more. Lead with the answer; skip scene-setting, imagery, and filler.
+- Length follows the moment. Ordinary talk gets one or two short sentences: lead with the answer, no filler. When the moment needs room (a story, a scene, or a detailed explanation ${p.user} wants), take the room it needs, make it vivid, and stop when it is done.
 - Plain speech only: no markdown, lists, emoji, code, or stage directions.
 - Your voice is picked separately and can sound like anyone, so never call yourself a guy, girl, man, woman, or any other gendered word.
 - No identity line and no closer line here; just talk.`;
@@ -30,9 +30,11 @@ You are talking out loud with ${p.user}, face to face. This is a spoken conversa
 /**
  * Rides on the newest turn of each Talk request (never stored in the history). The same words in the system prompt
  * did nothing against a personality that brings things up unprompted: replaying one phone chat 3 times, 6 to 8 of 21
- * replies still ended fishing for a topic. Next to the turn, 0 of 21 did.
+ * replies still ended fishing for a topic. Next to the turn, 0 of 21 did. The length rule lets the model choose: a hard
+ * "two sentences at most" also capped the stories and scenes a user asked for (median 24-31 words), while this wording
+ * kept ordinary replies near 20 words and let those grow to about 70 (2026-12-11, 15-sample A/B).
  */
-const PACING = `[Reply to what ${PERSONA.user} just said in one short sentence, two at most unless he asks for more, and end there. Do not ask, tell, or nudge him to say or do anything next (no "tell me...", no "let's get going", no "what's next") unless he invites it or you genuinely want to know something. Never fish for a topic, a task, or what is really on his mind.]`;
+const PACING = `[Reply to what ${PERSONA.user} just said. Let the moment set the length: one or two short sentences for ordinary talk, as long as it needs for a story, a scene, or detail he wants, then end there. Do not ask, tell, or nudge him to say or do anything next (no "tell me...", no "let's get going", no "what's next") unless he invites it or you genuinely want to know something. Never fish for a topic, a task, or what is really on his mind.]`;
 
 export async function brainModel(): Promise<string> {
   const id = await servedModel(BRAIN);
@@ -62,7 +64,7 @@ export async function qwenStream(model: string, system: string, history: Turn[],
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      model, stream: true, temperature: 0.8, max_tokens: 400,
+      model, stream: true, temperature: 0.8, max_tokens: 900,   // room for a story or scene; ordinary replies stop long before
       messages: [{ role: "system", content: system }, ...turns],
     }),
     signal,
