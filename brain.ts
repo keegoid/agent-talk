@@ -22,7 +22,7 @@ export async function servedModel(base: string): Promise<string | null> {
 export const systemFor = (p: Persona = PERSONA): string => `${personalityText(p)}
 
 You are talking out loud with ${p.user}, face to face. This is a spoken conversation:
-- Length follows the moment. Ordinary talk gets one or two short sentences: lead with the answer, no filler. When the moment needs room (a story, a scene, or a detailed explanation ${p.user} wants), take the room it needs, make it vivid, and stop when it is done.
+- Default: one short sentence, two at most, for answers, opinions, advice, reassurance and banter; this overrides any length guidance above. Lead with the answer; no filler. The only exception: when ${p.user} asks for a story, a scene, a walkthrough, or more detail, take the room it needs, make it vivid, and stop when it is done. Even then, keep it to about a minute spoken unless asked for longer.
 - Plain speech only: no markdown, lists, emoji, code, or stage directions.
 - Your voice is picked separately and can sound like anyone, so never call yourself a guy, girl, man, woman, or any other gendered word.
 - No identity line and no closer line here; just talk.`;
@@ -30,11 +30,15 @@ You are talking out loud with ${p.user}, face to face. This is a spoken conversa
 /**
  * Rides on the newest turn of each Talk request (never stored in the history). The same words in the system prompt
  * did nothing against a personality that brings things up unprompted: replaying one phone chat 3 times, 6 to 8 of 21
- * replies still ended fishing for a topic. Next to the turn, 0 of 21 did. The length rule lets the model choose: a hard
- * "two sentences at most" also capped the stories and scenes a user asked for (median 24-31 words), while this wording
- * kept ordinary replies near 20 words and let those grow to about 70 (2026-12-11, 15-sample A/B).
+ * replies still ended fishing for a topic. Next to the turn, 0 of 21 did.
+ * Length (2026-12-11, 3 samples x 11 prompts per wording): a bare "two sentences at most" also capped the stories and
+ * scenes a user asked for (median 24-31 words). "Let the moment set the length" fixed that but let opinions, advice and
+ * reassurance run long (9/21 over two sentences, one 7 s wait for first audio), because a personality that allows a few
+ * sentences then wins. Short by default, overriding the personality, with named exceptions and a one-minute bound: 0/21
+ * ordinary replies over two sentences, asked-for room about 110 words. Naming "explain how" or putting the minute in
+ * the trigger list made ordinary advice run long again (8/21).
  */
-const PACING = `[Reply to what ${PERSONA.user} just said. Let the moment set the length: one or two short sentences for ordinary talk, as long as it needs for a story, a scene, or detail he wants, then end there. Do not ask, tell, or nudge him to say or do anything next (no "tell me...", no "let's get going", no "what's next") unless he invites it or you genuinely want to know something. Never fish for a topic, a task, or what is really on his mind.]`;
+const PACING = `[Reply to what ${PERSONA.user} just said in one short sentence, two at most, unless he asked for a story, a scene, a walkthrough, or more detail; then take the room it needs, about a minute spoken at most unless he asks for longer, and end there. Do not ask, tell, or nudge him to say or do anything next (no "tell me...", no "let's get going", no "what's next") unless he invites it or you genuinely want to know something. Never fish for a topic, a task, or what is really on his mind.]`;
 
 export async function brainModel(): Promise<string> {
   const id = await servedModel(BRAIN);
