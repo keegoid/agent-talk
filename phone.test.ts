@@ -4,7 +4,7 @@ import { PERSONA } from "./config.ts";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authorized, certs, demuxerFor, magicDnsOrigin, phoneArgs, sameOrigin, serveState, tailnetMode, tailnetOrigin, token } from "./phone.ts";
+import { authorized, certs, demuxerFor, isOurPage, magicDnsOrigin, phoneArgs, sameOrigin, serveState, tailnetMode, tailnetOrigin, token } from "./phone.ts";
 
 // The filter strips the loaded persona's own name, so the labels use it: a machine with a persona file must pass too.
 const NAME = PERSONA.name, HALF = Math.ceil(NAME.length / 2);
@@ -187,4 +187,10 @@ test("Tailscale Serve is set up only when free, reused when it already points at
   expect(serveState({ Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" }, "/admin": { Proxy: "http://127.0.0.1:9000" } } } } }, origin, 8444)).toHaveProperty("conflict");
   expect(serveState({ AllowFunnel: { "mac.example.ts.net:8443": true }, Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } }, "mac.example.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toHaveProperty("conflict");
   expect(serveState({ AllowFunnel: { [key]: true }, Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toHaveProperty("conflict");
+});
+
+test("--link recognises only the agent-talk page on its port", () => {
+  expect(isOurPage('<html><head><meta charset="utf-8">\n<meta name="generator" content="agent-talk">')).toBe(true);
+  expect(isOurPage("<html>some other app</html>")).toBe(false);
+  expect(isOurPage("")).toBe(false);
 });

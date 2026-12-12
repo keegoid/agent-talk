@@ -292,6 +292,7 @@ const SECURITY_HEADERS = {
 
 const PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
+<meta name="generator" content="agent-talk">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#111">
 <title>__NAME__</title>
@@ -526,6 +527,11 @@ function ensureServe(origin: string, port: number): void {
   if (state === "missing") { run(["tailscale", "serve", "--bg", String(port)]); console.log(`  Tailscale Serve: ${origin} → 127.0.0.1:${port} (tailnet only)`); }
 }
 
+/** Whether a page is this server's talk page (the --link check that the port really is ours). Exported for tests. */
+export function isOurPage(html: string): boolean {
+  return html.includes('<meta name="generator" content="agent-talk">');
+}
+
 /**
  * The phone server's options from its command line; the flag wins over AGENT_TALK_TAILNET_ORIGIN. Only the flag
  * manages Tailscale Serve and defaults to port 8444: the variable alone behaves exactly as before. Exported for tests.
@@ -558,11 +564,15 @@ if (import.meta.main) {
   if (linkOnly) {   // just the link and QR for a server that is already running, e.g. under launchd
     const ip = lanAddresses()[0];
     if (!remoteOrigin && !ip) { console.error("No LAN address: join Wi-Fi (or the phone's hotspot) first."); process.exit(1); }
-    // The key only goes into a link whose address really leads to this server.
-    if (manageServe && remoteOrigin) {
+    // The key only goes into a link whose address really leads to an agent-talk server: Serve (when used) must point
+    // at our port, and what answers on that port must be our page, not some other app that took it over.
+    if (remoteOrigin) {
       const state = serveState(JSON.parse(run(["tailscale", "serve", "status", "--json"]) || "{}"), remoteOrigin, PORT);
       if (state !== "ok") { console.error(typeof state === "object" ? state.conflict : `Tailscale Serve is not pointing ${remoteOrigin} at port ${PORT}; start the server with --tailnet first`); process.exit(1); }
     }
+    const page = await fetch(`${remoteOrigin ? "http" : "https"}://127.0.0.1:${PORT}/`, { tls: { rejectUnauthorized: false }, signal: AbortSignal.timeout(3000) })
+      .then(r => r.text()).catch(() => "");
+    if (!isOurPage(page)) { console.error(`No agent-talk server is answering on port ${PORT}; start it first.`); process.exit(1); }
     if (!existsSync(join(STATE_DIR, "token"))) { console.error("No phone token yet: start the server once first."); process.exit(1); }
     showLink(talkLink(token(), ip)); process.exit(0);
   }
