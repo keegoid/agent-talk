@@ -4,7 +4,7 @@ import { PERSONA } from "./config.ts";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authorized, certs, demuxerFor, holdsKey, keyProof, magicDnsOrigin, phoneArgs, sameOrigin, serveState, tailnetMode, tailnetOrigin, token } from "./phone.ts";
+import { authorized, certs, demuxerFor, magicDnsOrigin, phoneArgs, sameOrigin, serveState, tailnetMode, tailnetOrigin, token } from "./phone.ts";
 
 // The filter strips the loaded persona's own name, so the labels use it: a machine with a persona file must pass too.
 const NAME = PERSONA.name, HALF = Math.ceil(NAME.length / 2);
@@ -189,21 +189,3 @@ test("Tailscale Serve is set up only when free, reused when it already points at
   expect(serveState({ AllowFunnel: { [key]: true }, Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toHaveProperty("conflict");
 });
 
-test("--link trusts only a server that proves it holds the key, without the key being sent", async () => {
-  const secret = "s3cret-token";
-  const seen: string[] = [];
-  const real = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(r) { const n = await r.text(); seen.push(n); return new Response(keyProof(secret, n)); } });
-  const fake = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(r) { seen.push(await r.text()); return new Response("<meta name=generator content=agent-talk>"); } });
-  const wide = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("é".repeat(64)) });   // 64 chars, 128 bytes
-  const moved = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.redirect("http://127.0.0.1:1/", 302) });
-  try {
-    expect(await holdsKey(`http://127.0.0.1:${real.port}/whoami`, secret)).toBe(true);
-    expect(await holdsKey(`http://127.0.0.1:${real.port}/whoami`, "other-token")).toBe(false);
-    expect(await holdsKey(`http://127.0.0.1:${fake.port}/whoami`, secret)).toBe(false);
-    expect(await holdsKey(`http://127.0.0.1:${moved.port}/whoami`, secret)).toBe(false);
-    expect(await holdsKey(`http://127.0.0.1:${wide.port}/whoami`, secret)).toBe(false);
-    expect(await holdsKey("http://127.0.0.1:1/whoami", secret)).toBe(false);   // nothing listening
-    expect(seen.some(b => b.includes(secret))).toBe(false);
-    expect(new Set(seen).size).toBe(seen.length);   // a fresh nonce every time
-  } finally { real.stop(true); fake.stop(true); wide.stop(true); moved.stop(true); }
-});

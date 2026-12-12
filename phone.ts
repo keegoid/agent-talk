@@ -18,7 +18,7 @@
  * is never sent over the network). Uploads are capped, decoded in a sandboxed way, and deleted.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { renderUnicodeCompact } from "uqr";
@@ -532,23 +532,6 @@ function ensureServe(origin: string, port: number): void {
 }
 
 /**
- * Proof that a server holds the phone key without the key ever being sent: it answers a fresh nonce with an HMAC of
- * it keyed by the token, which a stand-in listener on the port cannot make. Exported for tests.
- */
-export function keyProof(secret: string, nonce: string): string {
-  return createHmac("sha256", secret).update(`agent-talk-link:${nonce}`).digest("hex");
-}
-
-/** Whether the server on this port holds our key: the --link check before a key goes into a QR. Exported for tests. */
-export async function holdsKey(url: string, secret: string): Promise<boolean> {
-  const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex");
-  const got = await fetch(url, { method: "POST", body: nonce, redirect: "manual", tls: { rejectUnauthorized: false }, signal: AbortSignal.timeout(3000) })
-    .then(r => r.ok ? r.text() : "").catch(() => "");
-  const [a, b] = [Buffer.from(got), Buffer.from(keyProof(secret, nonce))];
-  return a.byteLength === b.byteLength && timingSafeEqual(a, b);
-}
-
-/**
  * The phone server's options from its command line; the flag wins over AGENT_TALK_TAILNET_ORIGIN. Only the flag
  * manages Tailscale Serve and defaults to port 8444: the variable alone behaves exactly as before. Exported for tests.
  */
@@ -580,18 +563,15 @@ if (import.meta.main) {
   if (linkOnly) {   // just the link and QR for a server that is already running, e.g. under launchd
     const ip = lanAddresses()[0];
     if (!remoteOrigin && !ip) { console.error("No LAN address: join Wi-Fi (or the phone's hotspot) first."); process.exit(1); }
-    // The key only goes into a link whose address really leads to an agent-talk server: Serve (when used) must point
-    // at our port, and what answers on that port must be our page, not some other app that took it over.
-    if (remoteOrigin) {
-      const state = serveState(JSON.parse(run(["tailscale", "serve", "status", "--json"]) || "{}"), remoteOrigin, PORT);
+    // --link reprints the link the running server already showed; it does not try to prove who owns the port. A
+    // process that took over the port would get the key from the phone's next request anyway (the phone keeps it),
+    // so that threat is the Mac's to prevent, not this command's. It does refuse a Serve setup that leads elsewhere.
+    if (manageServe && remoteOrigin) {
+      const state = serveNow(remoteOrigin, PORT);
       if (state !== "ok") { console.error(typeof state === "object" ? state.conflict : `Tailscale Serve is not pointing ${remoteOrigin} at port ${PORT}; start the server with --tailnet first`); process.exit(1); }
     }
     if (!existsSync(join(STATE_DIR, "token"))) { console.error("No phone token yet: start the server once first."); process.exit(1); }
     const key = token();
-    // Ask the exact address the link uses on the LAN; behind Serve, the loopback port Serve forwards to.
-    if (!await holdsKey(remoteOrigin ? `http://127.0.0.1:${PORT}/whoami` : `https://${ip}:${PORT}/whoami`, key)) {
-      console.error(`No agent-talk server holding this key is answering on port ${PORT}; start it first.`); process.exit(1);
-    }
     showLink(talkLink(key, ip)); process.exit(0);
   }
   if (manageServe && remoteOrigin) {   // before binding: never listen while Funnel or another handler could route to us
@@ -624,7 +604,6 @@ if (import.meta.main) {
         new Response(body, { ...init, headers: { ...SECURITY_HEADERS, ...(init.headers as Record<string, string> ?? {}) } });
       if (pathname === "/" && req.method === "GET") return h(PAGE.replace("__BRAINS__", () => JSON.stringify(BRAINS)).replace("__NAME__", () => Bun.escapeHTML(PERSONA.name)), { headers: { "content-type": "text/html; charset=utf-8" } });
       if (!sameOrigin(req, remoteOrigin)) return h("forbidden", { status: 403 });
-      if (pathname === "/whoami" && req.method === "POST") return h(keyProof(secret, (await req.text()).slice(0, 64)));
       if (!authorized(req, secret)) return h("unauthorized", { status: 401 });
       const session = (req.headers.get("x-agent-session") ?? "").slice(0, 64) || "default";
       if (pathname === "/hello") return h(hello, { headers: { "content-type": "audio/wav" } });
