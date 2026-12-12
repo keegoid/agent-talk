@@ -185,6 +185,8 @@ test("Tailscale Serve is set up only when free, reused when it already points at
   expect(serveState({ Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } }, origin, 8444)).toHaveProperty("conflict");
   expect(serveState({ Web: { [key]: { Handlers: { "/api": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toHaveProperty("conflict");
   expect(serveState({ Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" }, "/admin": { Proxy: "http://127.0.0.1:9000" } } } } }, origin, 8444)).toHaveProperty("conflict");
+  expect(serveState({ TCP: { "443": { TCPForward: "127.0.0.1:22" } } }, origin, 8444)).toHaveProperty("conflict");
+  expect(serveState({ TCP: { "443": { HTTPS: true } }, Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toBe("ok");
   expect(serveState({ AllowFunnel: { "mac.example.ts.net:8443": true }, Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } }, "mac.example.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toHaveProperty("conflict");
   expect(serveState({ AllowFunnel: { [key]: true }, Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toHaveProperty("conflict");
 });

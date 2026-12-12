@@ -510,6 +510,8 @@ export function serveState(status: any, origin: string, port: number): "ok" | "m
   // Funnel on any port of this Mac could forward a public request to our port, so any Funnel at all is a no.
   const funnel = Object.entries(status?.AllowFunnel ?? {}).filter(([, on]) => on).map(([k]) => k);
   if (funnel.length) return { conflict: `Funnel is on (${funnel.join(", ")}), which could put the talk page on the public Internet; turn it off with \`tailscale funnel reset\`` };
+  const tcp = status?.TCP?.["443"];
+  if (tcp?.TCPForward || tcp?.TerminateTLS) return { conflict: `Tailscale Serve forwards raw TCP on 443 (${JSON.stringify(tcp)}); free it with \`tailscale serve reset\`` };
   const handlers = status?.Web?.[key]?.Handlers;
   if (!handlers || !Object.keys(handlers).length) return "missing";
   // Exactly one handler: any other path on this name would sit beside the talk page and see its traffic.
@@ -566,7 +568,7 @@ if (import.meta.main) {
     // --link reprints the link the running server already showed; it does not try to prove who owns the port. A
     // process that took over the port would get the key from the phone's next request anyway (the phone keeps it),
     // so that threat is the Mac's to prevent, not this command's. It does refuse a Serve setup that leads elsewhere.
-    if (manageServe && remoteOrigin) {
+    if (remoteOrigin) {
       const state = serveNow(remoteOrigin, PORT);
       if (state !== "ok") { console.error(typeof state === "object" ? state.conflict : `Tailscale Serve is not pointing ${remoteOrigin} at port ${PORT}; start the server with --tailnet first`); process.exit(1); }
     }
