@@ -497,7 +497,7 @@ export function magicDnsOrigin(name: string): string {
 /** This Mac's MagicDNS name, from Tailscale itself, so `--tailnet` with no name just works. */
 function detectMagicDns(): string {
   const name = JSON.parse(run(["tailscale", "status", "--json"]))?.Self?.DNSName;
-  if (typeof name !== "string" || !name) throw new Error("Tailscale reported no MagicDNS name: turn on MagicDNS, or pass --tailnet <name>");
+  if (typeof name !== "string" || !name) throw new Error("Tailscale reported no MagicDNS name: --tailnet needs Tailscale running, signed in, with MagicDNS on");
   return name;
 }
 
@@ -549,7 +549,7 @@ export function phoneArgs(argv: string[], env: Record<string, string | undefined
 if (import.meta.main) {
   const { origin: remoteOrigin, port: PORT, setup, link: linkOnly, manageServe } = phoneArgs(process.argv.slice(2));
   if (remoteOrigin && setup) throw new Error("Local CA setup is not available in Tailscale mode");
-  const talkLink = (ip?: string) => `${remoteOrigin ?? `https://${ip}:${PORT}`}/#k=${token()}`;
+  const talkLink = (key: string, ip?: string) => `${remoteOrigin ?? `https://${ip}:${PORT}`}/#k=${key}`;
   const showLink = (link: string) => {
     console.log(`  talk:  ${link}`);
     console.log("        (scan once with the phone camera; it remembers the key. Treat the code like a password.)\n");
@@ -558,7 +558,13 @@ if (import.meta.main) {
   if (linkOnly) {   // just the link and QR for a server that is already running, e.g. under launchd
     const ip = lanAddresses()[0];
     if (!remoteOrigin && !ip) { console.error("No LAN address: join Wi-Fi (or the phone's hotspot) first."); process.exit(1); }
-    showLink(talkLink(ip)); process.exit(0);
+    // The key only goes into a link whose address really leads to this server.
+    if (manageServe && remoteOrigin) {
+      const state = serveState(JSON.parse(run(["tailscale", "serve", "status", "--json"]) || "{}"), remoteOrigin, PORT);
+      if (state !== "ok") { console.error(typeof state === "object" ? state.conflict : `Tailscale Serve is not pointing ${remoteOrigin} at port ${PORT}; start the server with --tailnet first`); process.exit(1); }
+    }
+    if (!existsSync(join(STATE_DIR, "token"))) { console.error("No phone token yet: start the server once first."); process.exit(1); }
+    showLink(talkLink(token(), ip)); process.exit(0);
   }
   await preflight();
   const voiceNote = await checkVoice();
@@ -614,7 +620,7 @@ if (import.meta.main) {
     try { ensureServe(remoteOrigin, PORT); } catch (e) { console.error((e as Error).message); process.exit(1); }
   }
   console.log(`${PERSONA.name} is listening for your phone.`);
-  showLink(talkLink(ip));
+  showLink(talkLink(secret, ip));
   if (setup && localCert) {
     const { caDer, fingerprint } = localCert;
     Bun.serve({
