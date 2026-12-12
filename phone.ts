@@ -507,7 +507,9 @@ function detectMagicDns(): string {
  */
 export function serveState(status: any, origin: string, port: number): "ok" | "missing" | { conflict: string } {
   const key = `${new URL(origin).host}:443`;
-  if (status?.AllowFunnel?.[key]) return { conflict: `Funnel is on for ${key}, which would put the talk page on the public Internet; turn it off with \`tailscale funnel reset\`` };
+  // Funnel on any port of this Mac could forward a public request to our port, so any Funnel at all is a no.
+  const funnel = Object.entries(status?.AllowFunnel ?? {}).filter(([, on]) => on).map(([k]) => k);
+  if (funnel.length) return { conflict: `Funnel is on (${funnel.join(", ")}), which could put the talk page on the public Internet; turn it off with \`tailscale funnel reset\`` };
   const handlers = status?.Web?.[key]?.Handlers;
   if (!handlers || !Object.keys(handlers).length) return "missing";
   // Exactly one handler: any other path on this name would sit beside the talk page and see its traffic.
