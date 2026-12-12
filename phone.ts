@@ -544,8 +544,8 @@ export async function holdsKey(url: string, secret: string): Promise<boolean> {
   const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex");
   const got = await fetch(url, { method: "POST", body: nonce, redirect: "manual", tls: { rejectUnauthorized: false }, signal: AbortSignal.timeout(3000) })
     .then(r => r.ok ? r.text() : "").catch(() => "");
-  const want = Buffer.from(keyProof(secret, nonce));
-  return got.length === want.length && timingSafeEqual(Buffer.from(got), want);
+  const [a, b] = [Buffer.from(got), Buffer.from(keyProof(secret, nonce))];
+  return a.byteLength === b.byteLength && timingSafeEqual(a, b);
 }
 
 /**
@@ -588,7 +588,8 @@ if (import.meta.main) {
     }
     if (!existsSync(join(STATE_DIR, "token"))) { console.error("No phone token yet: start the server once first."); process.exit(1); }
     const key = token();
-    if (!await holdsKey(`${remoteOrigin ? "http" : "https"}://127.0.0.1:${PORT}/whoami`, key)) {
+    // Ask the exact address the link uses on the LAN; behind Serve, the loopback port Serve forwards to.
+    if (!await holdsKey(remoteOrigin ? `http://127.0.0.1:${PORT}/whoami` : `https://${ip}:${PORT}/whoami`, key)) {
       console.error(`No agent-talk server holding this key is answering on port ${PORT}; start it first.`); process.exit(1);
     }
     showLink(talkLink(key, ip)); process.exit(0);
