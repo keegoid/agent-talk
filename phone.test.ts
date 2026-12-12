@@ -4,7 +4,7 @@ import { PERSONA } from "./config.ts";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authorized, certs, demuxerFor, sameOrigin, token } from "./phone.ts";
+import { authorized, certs, demuxerFor, sameOrigin, tailnetMode, tailnetOrigin, token } from "./phone.ts";
 
 // The filter strips the loaded persona's own name, so the labels use it: a machine with a persona file must pass too.
 const NAME = PERSONA.name, HALF = Math.ceil(NAME.length / 2);
@@ -129,4 +129,26 @@ test("a cue on an idle queue never wedges it: later speech still plays and drain
   const done = await Promise.race([q.drain().then(() => "drained"), Bun.sleep(1000).then(() => "stuck")]);
   expect(done).toBe("drained");
   expect(calls).toEqual(["[cue One sec.]", "Your working directory is your home folder."]);
+});
+
+test("Tailnet mode requires HTTPS on a Tailscale host and preserves origin checks", () => {
+  const origin = tailnetOrigin("https://mac.example.ts.net");
+  expect(origin).toBe("https://mac.example.ts.net");
+  for (const bad of ["http://mac.example.ts.net", "https://mac.example.ts.net:8443",
+    "https://mac.example.ts.net.attacker.test", "https://mac.example.ts.net/path",
+    "https://user@mac.example.ts.net", "https://mac.example.ts.net/#key",
+    // URL parsing would normalize these away, so they must be refused on the raw text.
+    "https://mac.example.ts.net:443", "https://mac.example.ts.net/x/..", "https://mac.example.ts.net/.",
+    "HTTPS://Mac.Example.ts.net", " https://mac.example.ts.net", "https://mac.example.ts.net?x=1"]) {
+    expect(() => tailnetOrigin(bad)).toThrow();
+  }
+  expect(tailnetOrigin("https://mac.example.ts.net/")).toBe(origin);
+  // Unset means LAN mode; set but empty or malformed must stop startup, never fall back to listening on the LAN.
+  expect(tailnetMode(undefined)).toBeUndefined();
+  expect(() => tailnetMode("")).toThrow();
+  expect(() => tailnetMode("   ")).toThrow();
+  expect(tailnetMode("https://mac.example.ts.net")).toBe(origin);
+  expect(sameOrigin(req({ host: "127.0.0.1:8444", origin }), origin)).toBe(true);
+  expect(sameOrigin(req({ host: "127.0.0.1:8444", origin: "https://untrusted.example" }), origin)).toBe(false);
+  expect(sameOrigin(req({ origin, "sec-fetch-site": "cross-site" }), origin)).toBe(false);
 });

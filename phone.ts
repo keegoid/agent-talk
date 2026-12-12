@@ -97,10 +97,10 @@ export function authorized(req: Request, secret: string): boolean {
 }
 
 /** Refuse requests another site's page makes from the same browser (CSRF). */
-export function sameOrigin(req: Request): boolean {
+export function sameOrigin(req: Request, expectedOrigin?: string): boolean {
   if (req.headers.get("sec-fetch-site") === "cross-site") return false;
   const origin = req.headers.get("origin");
-  return !origin || origin === `https://${req.headers.get("host")}`;
+  return !origin || origin === (expectedOrigin ?? `https://${req.headers.get("host")}`);
 }
 
 /** Only the containers phone browsers record in; anything else is refused before ffmpeg sees it. */
@@ -466,13 +466,32 @@ const CA_PAGE = `<!doctype html><meta name="viewport" content="width=device-widt
 <li>Open the talk link the Mac printed (the whole thing, including the part after #) and add it to your home screen.</li>
 </ol></body>`;
 
+/**
+ * The Tailscale Serve origin, checked on the raw text: URL parsing would quietly drop a ":443" and collapse "/x/..",
+ * so a value with either would pass a check made after it.
+ */
+export function tailnetOrigin(value: string): string {
+  if (!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net\/?$/.test(value)) {
+    throw new Error(`AGENT_TALK_TAILNET_ORIGIN must be a bare https://<host>.<tailnet>.ts.net origin (lowercase, no port or path); got ${JSON.stringify(value)}`);
+  }
+  return new URL(value).origin;
+}
+
+/** Tailnet mode is on whenever the variable is set; set but empty or malformed stops startup, never falls back to the LAN. */
+export function tailnetMode(env: string | undefined): string | undefined {
+  return env === undefined ? undefined : tailnetOrigin(env);
+}
+
 if (import.meta.main) {
+  const remoteOrigin = tailnetMode(process.env.AGENT_TALK_TAILNET_ORIGIN);
+  const setup = process.argv.includes("--setup");
+  if (remoteOrigin && setup) throw new Error("Local CA setup is not available in Tailscale mode");
   await preflight();
   const voiceNote = await checkVoice();
   const [earsId, brainId] = await Promise.all([earsModel(), brainModel()]);
-  const addrs = lanAddresses();
-  if (!addrs.length) { console.error("No LAN address: join Wi-Fi (or the phone's hotspot) first."); process.exit(1); }
-  const { key, crt, caDer, fingerprint } = certs(addrs);
+  const addrs = remoteOrigin ? [] : lanAddresses();
+  if (!remoteOrigin && !addrs.length) { console.error("No LAN address: join Wi-Fi (or the phone's hotspot) first."); process.exit(1); }
+  const localCert = remoteOrigin ? undefined : certs(addrs);
   const secret = token();
   const hello = await cachedClip(PERSONA.catchphrase);
   console.log(`  ${voiceNote}`);
@@ -483,17 +502,16 @@ if (import.meta.main) {
   const b64 = (w: Uint8Array) => Buffer.from(w.buffer, w.byteOffset, w.byteLength).toString("base64");
   const cues = { busy: b64(await cachedClip(CUES.busy)), approval: b64(await cachedClip(CUES.approval)) };
   for (const [id, b] of Object.entries(BRAINS)) { const why = b.missing(); if (why) console.log(`  ${id} brain is off: ${why}`); }
-  const setup = process.argv.includes("--setup");
-
   Bun.serve({
-    port: PORT, hostname: "0.0.0.0", idleTimeout: 255, maxRequestBodySize: MAX_UPLOAD,
-    tls: { key: Bun.file(key), cert: Bun.file(crt) },
+    port: PORT, hostname: remoteOrigin ? "127.0.0.1" : "0.0.0.0",
+    idleTimeout: 255, maxRequestBodySize: MAX_UPLOAD,
+    ...(localCert ? { tls: { key: Bun.file(localCert.key), cert: Bun.file(localCert.crt) } } : {}),
     async fetch(req) {
       const { pathname } = new URL(req.url);
       const h = (body: BodyInit | null, init: ResponseInit = {}) =>
         new Response(body, { ...init, headers: { ...SECURITY_HEADERS, ...(init.headers as Record<string, string> ?? {}) } });
       if (pathname === "/" && req.method === "GET") return h(PAGE.replace("__BRAINS__", () => JSON.stringify(BRAINS)).replace("__NAME__", () => Bun.escapeHTML(PERSONA.name)), { headers: { "content-type": "text/html; charset=utf-8" } });
-      if (!sameOrigin(req)) return h("forbidden", { status: 403 });
+      if (!sameOrigin(req, remoteOrigin)) return h("forbidden", { status: 403 });
       if (!authorized(req, secret)) return h("unauthorized", { status: 401 });
       const session = (req.headers.get("x-agent-session") ?? "").slice(0, 64) || "default";
       if (pathname === "/hello") return h(hello, { headers: { "content-type": "audio/wav" } });
@@ -517,11 +535,12 @@ if (import.meta.main) {
     },
   });
   const ip = addrs[0];
-  const link = `https://${ip}:${PORT}/#k=${secret}`;
+  const link = `${remoteOrigin ?? `https://${ip}:${PORT}`}/#k=${secret}`;
   console.log(`${PERSONA.name} is listening for your phone.\n  talk:  ${link}`);
   console.log("        (scan once with the phone camera; it remembers the key. Treat the code like a password.)\n");
   console.log(renderUnicodeCompact(link, { border: 2 }));
-  if (setup) {
+  if (setup && localCert) {
+    const { caDer, fingerprint } = localCert;
     Bun.serve({
       port: CA_PORT, hostname: "0.0.0.0",
       fetch(req) {

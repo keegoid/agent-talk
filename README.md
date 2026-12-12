@@ -166,6 +166,14 @@ Ears and mouth stay on your Mac whichever brain thinks; only the transcribed wor
 
 The certificate authority is created on your Mac, stays in `~/.agent-talk`, and is name-constrained to private addresses, so it cannot vouch for any real website.
 
+**Away from home (Tailscale).** To talk from anywhere on your tailnet instead, let [Tailscale Serve](https://tailscale.com/kb/1312/serve) do the HTTPS: run `tailscale serve --bg 8444` (tailnet only, never Funnel), then start the phone server with your Serve address:
+
+```bash
+AGENT_TALK_TAILNET_ORIGIN=https://<mac>.<tailnet>.ts.net AGENT_TALK_PHONE_PORT=8444 bun phone.ts
+```
+
+In this mode the server listens on `127.0.0.1` only, skips the local certificate (and refuses `--setup`), checks request origins against the Serve address, and still needs the token from the link. The address must be a bare `https://…ts.net` origin; anything else is refused at startup.
+
 ## Safety
 
 - Work-mode cloud brains run on your subscriptions: API keys are removed from their environment.
