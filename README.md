@@ -172,9 +172,9 @@ The certificate authority is created on your Mac, stays in `~/.agent-talk`, and 
 agent-talk phone --tailnet <mac>.<tailnet>.ts.net
 ```
 
-Leave the name out and it is read from `tailscale status`. This points [Tailscale Serve](https://tailscale.com/kb/1312/serve) at port 8444 (tailnet only; it refuses to start if Funnel is on or Serve already serves something else there) and starts the server, which prints the talk link and QR. If the server already runs in the background, `agent-talk phone --tailnet --link` prints just the link and QR.
+Leave the name out and it is read from `tailscale status`. This points [Tailscale Serve](https://tailscale.com/kb/1312/serve) at port 8444 (tailnet only; it refuses to start if Funnel is on or Serve already serves something else there) and starts the server, which prints the talk link and QR. If the server already runs in the background, `agent-talk phone --tailnet --link` prints just the link and QR. The name must be this Mac's own (Serve only configures this Mac).
 
-In this mode the server listens on `127.0.0.1` only, skips the local certificate (and refuses `--setup`), checks request origins against the Serve address, and still needs the token from the link. Setting `AGENT_TALK_TAILNET_ORIGIN=https://<mac>.<tailnet>.ts.net` instead of the flag also works, for launchd; that form must be a bare `https://…ts.net` origin and is refused at startup otherwise.
+In this mode the server listens on `127.0.0.1` only, skips the local certificate (and refuses `--setup`), checks request origins against the Serve address, and still needs the token from the link. Setting `AGENT_TALK_TAILNET_ORIGIN=https://<mac>.<tailnet>.ts.net` instead of the flag also works, for launchd: it leaves Serve to you and keeps port 8443 unless `AGENT_TALK_PHONE_PORT` is set; that form must be a bare `https://…ts.net` origin and is refused at startup otherwise.
 
 ## Safety
 

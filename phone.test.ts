@@ -164,15 +164,18 @@ test("--tailnet takes the MagicDNS name however it is pasted, and still refuses 
   }
 });
 
-test("phone options: --tailnet picks port 8444, detects the name when left out, and wins over the variable", () => {
+test("phone options: --tailnet picks port 8444, must name this Mac, and wins over the variable; the variable alone is unchanged", () => {
+  const here = () => "mac.example.ts.net.";
   const never = () => { throw new Error("should not detect"); };
-  expect(phoneArgs([], {}, never)).toEqual({ origin: undefined, port: 8443, setup: false, link: false });
-  expect(phoneArgs(["--tailnet", "mac.example.ts.net"], {}, never)).toEqual({ origin: "https://mac.example.ts.net", port: 8444, setup: false, link: false });
-  expect(phoneArgs(["--tailnet", "--link"], {}, () => "mac.example.ts.net.")).toEqual({ origin: "https://mac.example.ts.net", port: 8444, setup: false, link: true });
-  expect(phoneArgs(["--tailnet", "mac.example.ts.net"], { AGENT_TALK_TAILNET_ORIGIN: "https://other.example.ts.net", AGENT_TALK_PHONE_PORT: "9000" }, never).port).toBe(9000);
-  expect(phoneArgs([], { AGENT_TALK_TAILNET_ORIGIN: "https://mac.example.ts.net" }, never).origin).toBe("https://mac.example.ts.net");
+  expect(phoneArgs([], {}, never)).toEqual({ origin: undefined, port: 8443, setup: false, link: false, manageServe: false });
+  expect(phoneArgs(["--tailnet", "Mac.Example.ts.net"], {}, here)).toEqual({ origin: "https://mac.example.ts.net", port: 8444, setup: false, link: false, manageServe: true });
+  expect(phoneArgs(["--tailnet", "--link"], {}, here)).toEqual({ origin: "https://mac.example.ts.net", port: 8444, setup: false, link: true, manageServe: true });
+  expect(phoneArgs(["--tailnet", "mac.example.ts.net"], { AGENT_TALK_TAILNET_ORIGIN: "https://other.example.ts.net", AGENT_TALK_PHONE_PORT: "9000" }, here).port).toBe(9000);
+  expect(() => phoneArgs(["--tailnet", "other.example.ts.net"], {}, here)).toThrow(/not this Mac/);
+  expect(() => phoneArgs(["--tailnet", "nope"], {}, here)).toThrow();
+  // The variable alone: same origin check, old default port, and Serve is never touched.
+  expect(phoneArgs([], { AGENT_TALK_TAILNET_ORIGIN: "https://mac.example.ts.net" }, never)).toEqual({ origin: "https://mac.example.ts.net", port: 8443, setup: false, link: false, manageServe: false });
   expect(() => phoneArgs([], { AGENT_TALK_TAILNET_ORIGIN: "" }, never)).toThrow();   // set but empty still never falls back to the LAN
-  expect(() => phoneArgs(["--tailnet", "nope"], {}, never)).toThrow();
 });
 
 test("Tailscale Serve is set up only when free, reused when it already points at us, and never over Funnel or someone else", () => {
@@ -181,5 +184,6 @@ test("Tailscale Serve is set up only when free, reused when it already points at
   expect(serveState({ Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toBe("ok");
   expect(serveState({ Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } }, origin, 8444)).toHaveProperty("conflict");
   expect(serveState({ Web: { [key]: { Handlers: { "/api": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toHaveProperty("conflict");
+  expect(serveState({ Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" }, "/admin": { Proxy: "http://127.0.0.1:9000" } } } } }, origin, 8444)).toHaveProperty("conflict");
   expect(serveState({ AllowFunnel: { [key]: true }, Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toHaveProperty("conflict");
 });

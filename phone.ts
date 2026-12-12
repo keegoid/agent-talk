@@ -510,7 +510,8 @@ export function serveState(status: any, origin: string, port: number): "ok" | "m
   if (status?.AllowFunnel?.[key]) return { conflict: `Funnel is on for ${key}, which would put the talk page on the public Internet; turn it off with \`tailscale funnel reset\`` };
   const handlers = status?.Web?.[key]?.Handlers;
   if (!handlers || !Object.keys(handlers).length) return "missing";
-  const root = handlers["/"]?.Proxy;
+  // Exactly one handler: any other path on this name would sit beside the talk page and see its traffic.
+  const root = Object.keys(handlers).length === 1 ? handlers["/"]?.Proxy : undefined;
   const want = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`, `${port}`]);
   if (root && want.has(String(root).replace(/\/$/, ""))) return "ok";
   return { conflict: `Tailscale Serve already serves something else on ${key} (${JSON.stringify(handlers)}); free it with \`tailscale serve reset\` or pick that port with AGENT_TALK_PHONE_PORT` };
@@ -523,21 +524,28 @@ function ensureServe(origin: string, port: number): void {
   if (state === "missing") { run(["tailscale", "serve", "--bg", String(port)]); console.log(`  Tailscale Serve: ${origin} → 127.0.0.1:${port} (tailnet only)`); }
 }
 
-/** The phone server's options from its command line; the flag wins over AGENT_TALK_TAILNET_ORIGIN. Exported for tests. */
+/**
+ * The phone server's options from its command line; the flag wins over AGENT_TALK_TAILNET_ORIGIN. Only the flag
+ * manages Tailscale Serve and defaults to port 8444: the variable alone behaves exactly as before. Exported for tests.
+ */
 export function phoneArgs(argv: string[], env: Record<string, string | undefined> = process.env, detect = detectMagicDns):
-  { origin?: string; port: number; setup: boolean; link: boolean } {
+  { origin?: string; port: number; setup: boolean; link: boolean; manageServe: boolean } {
   const at = argv.indexOf("--tailnet");
   let origin: string | undefined;
   if (at >= 0) {
+    // `tailscale serve` always configures this Mac's own name, so a typed name must be that name, or the Funnel and
+    // handler checks would look at one host while Serve changed another.
+    const local = magicDnsOrigin(detect());
     const next = argv[at + 1];
-    origin = magicDnsOrigin(next && !next.startsWith("--") ? next : detect());
+    origin = next && !next.startsWith("--") ? magicDnsOrigin(next) : local;
+    if (origin !== local) throw new Error(`--tailnet ${origin} is not this Mac; Tailscale says this Mac is ${local}`);
   } else origin = tailnetMode(env.AGENT_TALK_TAILNET_ORIGIN);
-  const port = Number(env.AGENT_TALK_PHONE_PORT ?? (origin ? 8444 : 8443));
-  return { origin, port, setup: argv.includes("--setup"), link: argv.includes("--link") };
+  const port = Number(env.AGENT_TALK_PHONE_PORT ?? (at >= 0 ? 8444 : 8443));
+  return { origin, port, setup: argv.includes("--setup"), link: argv.includes("--link"), manageServe: at >= 0 };
 }
 
 if (import.meta.main) {
-  const { origin: remoteOrigin, port: PORT, setup, link: linkOnly } = phoneArgs(process.argv.slice(2));
+  const { origin: remoteOrigin, port: PORT, setup, link: linkOnly, manageServe } = phoneArgs(process.argv.slice(2));
   if (remoteOrigin && setup) throw new Error("Local CA setup is not available in Tailscale mode");
   const talkLink = (ip?: string) => `${remoteOrigin ?? `https://${ip}:${PORT}`}/#k=${token()}`;
   const showLink = (link: string) => {
@@ -550,7 +558,6 @@ if (import.meta.main) {
     if (!remoteOrigin && !ip) { console.error("No LAN address: join Wi-Fi (or the phone's hotspot) first."); process.exit(1); }
     showLink(talkLink(ip)); process.exit(0);
   }
-  if (remoteOrigin) ensureServe(remoteOrigin, PORT);
   await preflight();
   const voiceNote = await checkVoice();
   const [earsId, brainId] = await Promise.all([earsModel(), brainModel()]);
@@ -600,6 +607,10 @@ if (import.meta.main) {
     },
   });
   const ip = addrs[0];
+  // Only once we hold the port: pointing Serve at it first could expose whatever else was listening there.
+  if (manageServe && remoteOrigin) {
+    try { ensureServe(remoteOrigin, PORT); } catch (e) { console.error((e as Error).message); process.exit(1); }
+  }
   console.log(`${PERSONA.name} is listening for your phone.`);
   showLink(talkLink(ip));
   if (setup && localCert) {
