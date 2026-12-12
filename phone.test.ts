@@ -4,7 +4,7 @@ import { PERSONA } from "./config.ts";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authorized, certs, demuxerFor, sameOrigin, tailnetMode, tailnetOrigin, token } from "./phone.ts";
+import { authorized, certs, demuxerFor, magicDnsOrigin, phoneArgs, sameOrigin, serveState, tailnetMode, tailnetOrigin, token } from "./phone.ts";
 
 // The filter strips the loaded persona's own name, so the labels use it: a machine with a persona file must pass too.
 const NAME = PERSONA.name, HALF = Math.ceil(NAME.length / 2);
@@ -151,4 +151,35 @@ test("Tailnet mode requires HTTPS on a Tailscale host and preserves origin check
   expect(sameOrigin(req({ host: "127.0.0.1:8444", origin }), origin)).toBe(true);
   expect(sameOrigin(req({ host: "127.0.0.1:8444", origin: "https://untrusted.example" }), origin)).toBe(false);
   expect(sameOrigin(req({ origin, "sec-fetch-site": "cross-site" }), origin)).toBe(false);
+});
+
+test("--tailnet takes the MagicDNS name however it is pasted, and still refuses anything that is not one", () => {
+  const origin = "https://mac.example.ts.net";
+  for (const ok of ["mac.example.ts.net", "Mac.Example.ts.net", "mac.example.ts.net.", "https://mac.example.ts.net/", " mac.example.ts.net "]) {
+    expect(magicDnsOrigin(ok)).toBe(origin);
+  }
+  for (const bad of ["mac", "mac.example.com", "mac.example.ts.net:443", "mac.example.ts.net/x", "http://mac.example.ts.net",
+    "mac.example.ts.net.attacker.test", "user@mac.example.ts.net", ""]) {
+    expect(() => magicDnsOrigin(bad)).toThrow();
+  }
+});
+
+test("phone options: --tailnet picks port 8444, detects the name when left out, and wins over the variable", () => {
+  const never = () => { throw new Error("should not detect"); };
+  expect(phoneArgs([], {}, never)).toEqual({ origin: undefined, port: 8443, setup: false, link: false });
+  expect(phoneArgs(["--tailnet", "mac.example.ts.net"], {}, never)).toEqual({ origin: "https://mac.example.ts.net", port: 8444, setup: false, link: false });
+  expect(phoneArgs(["--tailnet", "--link"], {}, () => "mac.example.ts.net.")).toEqual({ origin: "https://mac.example.ts.net", port: 8444, setup: false, link: true });
+  expect(phoneArgs(["--tailnet", "mac.example.ts.net"], { AGENT_TALK_TAILNET_ORIGIN: "https://other.example.ts.net", AGENT_TALK_PHONE_PORT: "9000" }, never).port).toBe(9000);
+  expect(phoneArgs([], { AGENT_TALK_TAILNET_ORIGIN: "https://mac.example.ts.net" }, never).origin).toBe("https://mac.example.ts.net");
+  expect(() => phoneArgs([], { AGENT_TALK_TAILNET_ORIGIN: "" }, never)).toThrow();   // set but empty still never falls back to the LAN
+  expect(() => phoneArgs(["--tailnet", "nope"], {}, never)).toThrow();
+});
+
+test("Tailscale Serve is set up only when free, reused when it already points at us, and never over Funnel or someone else", () => {
+  const origin = "https://mac.example.ts.net", key = "mac.example.ts.net:443";
+  expect(serveState({}, origin, 8444)).toBe("missing");
+  expect(serveState({ Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toBe("ok");
+  expect(serveState({ Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } }, origin, 8444)).toHaveProperty("conflict");
+  expect(serveState({ Web: { [key]: { Handlers: { "/api": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toHaveProperty("conflict");
+  expect(serveState({ AllowFunnel: { [key]: true }, Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:8444" } } } } }, origin, 8444)).toHaveProperty("conflict");
 });

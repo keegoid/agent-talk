@@ -4,6 +4,9 @@
  *
  *   bun phone.ts            serve the talk page on https://<mac-ip>:8443
  *   bun phone.ts --setup    also serve the one-time certificate download on http://<mac-ip>:8080
+ *   bun phone.ts --tailnet [mac.tailnet.ts.net]   talk from anywhere on your tailnet: sets up Tailscale Serve
+ *                           (tailnet only) on :8444 and serves there; the name is detected when left out
+ *   bun phone.ts [--tailnet [name]] --link        print the talk link and QR for a server already running
  *
  * The phone records while you hold the button; the Mac does ears → brain → mouth like talk.ts and
  * streams each spoken sentence back in order as soon as it exists.
@@ -27,7 +30,6 @@ import { HOME, PERSONA, STATE_DIR, hermesMismatch, personaLine } from "./config.
 import { BRAINS, isBrain, type Approval, type BrainId } from "./brains.ts";
 import { wavFile } from "./ptt.ts";
 
-const PORT = Number(process.env.AGENT_TALK_PHONE_PORT ?? 8443);
 const CA_PORT = Number(process.env.AGENT_TALK_CA_PORT ?? 8080);
 const MAX_UPLOAD = 4 * 1024 * 1024;   // ~60 s of phone Opus is ~0.5 MB
 const MAX_SESSIONS = 8;
@@ -482,10 +484,73 @@ export function tailnetMode(env: string | undefined): string | undefined {
   return env === undefined ? undefined : tailnetOrigin(env);
 }
 
+/**
+ * A MagicDNS name as people type or copy it ("Mac.tailnet.ts.net", with https://, a trailing slash, or the trailing dot
+ * `tailscale status` prints) turned into the Serve origin, then held to the same strict check as the variable.
+ */
+export function magicDnsOrigin(name: string): string {
+  const host = name.trim().toLowerCase().replace(/^https:\/\//, "").replace(/\/$/, "").replace(/\.$/, "");
+  try { return tailnetOrigin(`https://${host}`); }
+  catch { throw new Error(`--tailnet needs this Mac's full MagicDNS name, like mac.tailnet.ts.net; got ${JSON.stringify(name)}`); }
+}
+
+/** This Mac's MagicDNS name, from Tailscale itself, so `--tailnet` with no name just works. */
+function detectMagicDns(): string {
+  const name = JSON.parse(run(["tailscale", "status", "--json"]))?.Self?.DNSName;
+  if (typeof name !== "string" || !name) throw new Error("Tailscale reported no MagicDNS name: turn on MagicDNS, or pass --tailnet <name>");
+  return name;
+}
+
+/**
+ * What Tailscale Serve already does for this origin: "ok" when "/" proxies to our port, "missing" when nothing is
+ * served there, otherwise why we must not touch it (someone else's handler, or Funnel making it public).
+ */
+export function serveState(status: any, origin: string, port: number): "ok" | "missing" | { conflict: string } {
+  const key = `${new URL(origin).host}:443`;
+  if (status?.AllowFunnel?.[key]) return { conflict: `Funnel is on for ${key}, which would put the talk page on the public Internet; turn it off with \`tailscale funnel reset\`` };
+  const handlers = status?.Web?.[key]?.Handlers;
+  if (!handlers || !Object.keys(handlers).length) return "missing";
+  const root = handlers["/"]?.Proxy;
+  const want = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`, `${port}`]);
+  if (root && want.has(String(root).replace(/\/$/, ""))) return "ok";
+  return { conflict: `Tailscale Serve already serves something else on ${key} (${JSON.stringify(handlers)}); free it with \`tailscale serve reset\` or pick that port with AGENT_TALK_PHONE_PORT` };
+}
+
+/** Point Tailscale Serve (tailnet only, never Funnel) at our port, unless it already is. */
+function ensureServe(origin: string, port: number): void {
+  const state = serveState(JSON.parse(run(["tailscale", "serve", "status", "--json"]) || "{}"), origin, port);
+  if (typeof state === "object") throw new Error(state.conflict);
+  if (state === "missing") { run(["tailscale", "serve", "--bg", String(port)]); console.log(`  Tailscale Serve: ${origin} → 127.0.0.1:${port} (tailnet only)`); }
+}
+
+/** The phone server's options from its command line; the flag wins over AGENT_TALK_TAILNET_ORIGIN. Exported for tests. */
+export function phoneArgs(argv: string[], env: Record<string, string | undefined> = process.env, detect = detectMagicDns):
+  { origin?: string; port: number; setup: boolean; link: boolean } {
+  const at = argv.indexOf("--tailnet");
+  let origin: string | undefined;
+  if (at >= 0) {
+    const next = argv[at + 1];
+    origin = magicDnsOrigin(next && !next.startsWith("--") ? next : detect());
+  } else origin = tailnetMode(env.AGENT_TALK_TAILNET_ORIGIN);
+  const port = Number(env.AGENT_TALK_PHONE_PORT ?? (origin ? 8444 : 8443));
+  return { origin, port, setup: argv.includes("--setup"), link: argv.includes("--link") };
+}
+
 if (import.meta.main) {
-  const remoteOrigin = tailnetMode(process.env.AGENT_TALK_TAILNET_ORIGIN);
-  const setup = process.argv.includes("--setup");
+  const { origin: remoteOrigin, port: PORT, setup, link: linkOnly } = phoneArgs(process.argv.slice(2));
   if (remoteOrigin && setup) throw new Error("Local CA setup is not available in Tailscale mode");
+  const talkLink = (ip?: string) => `${remoteOrigin ?? `https://${ip}:${PORT}`}/#k=${token()}`;
+  const showLink = (link: string) => {
+    console.log(`  talk:  ${link}`);
+    console.log("        (scan once with the phone camera; it remembers the key. Treat the code like a password.)\n");
+    console.log(renderUnicodeCompact(link, { border: 2 }));
+  };
+  if (linkOnly) {   // just the link and QR for a server that is already running, e.g. under launchd
+    const ip = lanAddresses()[0];
+    if (!remoteOrigin && !ip) { console.error("No LAN address: join Wi-Fi (or the phone's hotspot) first."); process.exit(1); }
+    showLink(talkLink(ip)); process.exit(0);
+  }
+  if (remoteOrigin) ensureServe(remoteOrigin, PORT);
   await preflight();
   const voiceNote = await checkVoice();
   const [earsId, brainId] = await Promise.all([earsModel(), brainModel()]);
@@ -535,10 +600,8 @@ if (import.meta.main) {
     },
   });
   const ip = addrs[0];
-  const link = `${remoteOrigin ?? `https://${ip}:${PORT}`}/#k=${secret}`;
-  console.log(`${PERSONA.name} is listening for your phone.\n  talk:  ${link}`);
-  console.log("        (scan once with the phone camera; it remembers the key. Treat the code like a password.)\n");
-  console.log(renderUnicodeCompact(link, { border: 2 }));
+  console.log(`${PERSONA.name} is listening for your phone.`);
+  showLink(talkLink(ip));
   if (setup && localCert) {
     const { caDer, fingerprint } = localCert;
     Bun.serve({

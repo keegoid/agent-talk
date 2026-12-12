@@ -21,7 +21,7 @@ const PRESET_NAMES = readdirSync(join(import.meta.dir, "personalities")).filter(
 
 const USAGE = `usage: agent-talk [--profile <dir>] <talk|phone|setup|persona> [args]
   talk                  talk at the Mac          (--brain hermes|claude|codex, --selftest, --mic-check)
-  phone                 talk from your phone
+  phone                 talk from your phone     (--tailnet [name] from anywhere on your tailnet, --link)
   setup                 check and install every piece
   persona               pick name, voice and personality
   persona <personality> switch personality only: ${PRESET_NAMES.join(", ")}, or hermes:<name>`;
