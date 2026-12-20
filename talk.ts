@@ -198,11 +198,11 @@ export function speechQueue(speak: (text: string) => Promise<void>, play: (item:
     void (async () => {
       try {
         while (queue.length) {
-          if (queue[0].cue) { play(queue.shift()!); continue; }
-          let k = 0;
-          while (k < queue.length && !queue[k].cue) k++;
-          if (k === queue.length && !draining) break;               // the reply is still coming: hold it for one call
-          const text = queue.splice(0, k).map(x => x.text).join(" ");
+          const cueIndex = queue.findIndex(item => item.cue);
+          if (cueIndex === 0) { play(queue.shift()!); continue; }
+          if (cueIndex < 0 && !draining) break; // Hold the reply for one call until drain.
+          const count = cueIndex < 0 ? queue.length : cueIndex;
+          const text = queue.splice(0, count).map(x => x.text).join(" ");
           try { await speak(text); } catch (e) { console.error(`mouth: ${e}`); }
         }
       } finally {
@@ -391,8 +391,9 @@ if (import.meta.main) {
   const brainId = await brainModel();
   if (process.argv.includes("--selftest")) {
     const aiff = join(WORK, "q.aiff"), wav = join(WORK, "q.wav");
-    const question = process.argv[process.argv.indexOf("--selftest") + 1]?.startsWith("--") === false
-      ? process.argv[process.argv.indexOf("--selftest") + 1]
+    const prompt = process.argv[process.argv.indexOf("--selftest") + 1];
+    const question = prompt !== undefined && !prompt.startsWith("--")
+      ? prompt
       : `Hey ${PERSONA.name}, it's been three days without power. Give me one honest reason to stay optimistic.`;
     Bun.spawnSync(["say", "-o", aiff, question]);
     Bun.spawnSync(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, wav]);

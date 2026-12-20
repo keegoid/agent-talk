@@ -81,7 +81,8 @@ export function certs(addrs: string[], dir = STATE_DIR) {
   run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", csr, "-subj", "/CN=agent-talk"]);
   run(["openssl", "x509", "-req", "-in", csr, "-CA", caPem, "-CAkey", caKey, "-days", "365", "-extfile", ext,
     "-set_serial", "0x" + Buffer.from(crypto.getRandomValues(new Uint8Array(12))).toString("hex"), "-out", crt]);
-  const fingerprint = run(["openssl", "x509", "-in", caPem, "-noout", "-fingerprint", "-sha256"]).split("=")[1].trim();
+  const fingerprint = run(["openssl", "x509", "-in", caPem, "-noout", "-fingerprint", "-sha256"]).split("=")[1]?.trim();
+  if (!fingerprint) throw new Error("OpenSSL did not return a CA fingerprint");
   return { key, crt, caPem, caDer, fingerprint };
 }
 
@@ -603,7 +604,7 @@ if (import.meta.main) {
     ...(localCert ? { tls: { key: Bun.file(localCert.key), cert: Bun.file(localCert.crt) } } : {}),
     async fetch(req) {
       const { pathname } = new URL(req.url);
-      const h = (body: BodyInit | null, init: ResponseInit = {}) =>
+      const h = (body: Bun.BodyInit | null, init: ResponseInit = {}) =>
         new Response(body, { ...init, headers: { ...SECURITY_HEADERS, ...(init.headers as Record<string, string> ?? {}) } });
       if (pathname === "/" && req.method === "GET") return h(PAGE.replace("__BRAINS__", () => JSON.stringify(BRAINS)).replace("__NAME__", () => Bun.escapeHTML(PERSONA.name)), { headers: { "content-type": "text/html; charset=utf-8" } });
       if (!sameOrigin(req, remoteOrigin)) return h("forbidden", { status: 403 });
