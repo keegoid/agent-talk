@@ -203,7 +203,7 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
       // Long tool runs can be silent for minutes; a ping every 10 s keeps the phone connection open.
       const ping = setInterval(() => send({ type: "ping" }), 10_000);
       try {
-        const heard = await transcribe(wav, earsId);
+        const heard = await transcribe(wav, earsId, abort.signal);
         const tHeard = performance.now();
         send({ type: "heard", text: heard });
         console.log(`\nyou (${mode === "work" ? `work · ${brain}` : mode}):  ${heard}`);
@@ -252,6 +252,7 @@ async function turn(audio: Uint8Array, session: string, mode: "work" | "talk", e
         console.log(`${PERSONA.name.toLowerCase()}:  ${reply}\n      server timings from upload: heard ${timings.heard}s · first audio ready ${timings.firstAudio}s`);
         send({ type: "reply", text: reply, timings });
       } catch (e) {
+        if (abort.signal.aborted) { send({ type: "done" }); return; }
         console.error(e);                                   // detail stays on the Mac
         send({ type: "error", text: "Something went wrong on the Mac; check its terminal." });
       } finally {

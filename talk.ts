@@ -2,7 +2,7 @@
 /**
  * agent-talk — talk out loud with your agent, fully offline.
  *
- *   ears   LFM3-Omni-2B on mlx-vlm        http://127.0.0.1:8890  (./serve-ears.sh)
+ *   ears   agent-voice Whisper on port 8880 (optional LFM3 on port 8890)
  *   brain  any local OpenAI-compatible server   http://127.0.0.1:8000  (e.g. vllm-mlx or mlx_lm.server with Qwen)
  *   mouth  agent-voice Qwen3-TTS               http://127.0.0.1:8880  (the persona's designed voice)
  *
@@ -17,57 +17,26 @@
  * The brain streams; each finished sentence goes to the mouth at once and plays in order,
  * so the agent starts talking before the reply is fully written.
  */
-import { closeSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAINS, isBrain, readLines, type BrainId } from "./brains.ts";
-import { BRAIN, brainModel, deltas, qwenStream, servedModel, systemFor, type Turn } from "./brain.ts";
-import { HOME, PERSONA, STATE_DIR, hermesMismatch, personaLine } from "./config.ts";
+import { BRAIN, brainModel, deltas, qwenStream, systemFor, type Turn } from "./brain.ts";
+import { PERSONA, STATE_DIR, hermesMismatch, personaLine } from "./config.ts";
 export { BRAIN, brainModel, deltas, qwenStream, systemFor, type Turn };
 import { openKeys, openMic, peak, wavFile } from "./ptt.ts";
 import * as mouth from "./mouth.ts";
 import { cutSentences, wavClip, type Clip } from "./mouth.ts";
 
-const EARS = process.env.AGENT_TALK_EARS ?? "http://127.0.0.1:8890";
+import { ears, earsModel, earsReady, transcribe } from "./ears.ts";
+export { earsModel, transcribe };
 const MOUTH = process.env.AGENT_TALK_MOUTH ?? "http://127.0.0.1:8880";
 export const WORK = mkdtempSync(join(tmpdir(), "agent-talk-"));
 // Recordings and replies are private: remove them when the process ends, Ctrl-C included.
 process.on("exit", () => rmSync(WORK, { recursive: true, force: true }));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
-/** The ears model, as the ears server reports it; the local Hugging Face snapshot only when it reports none loaded. */
-export async function earsModel(): Promise<string> {
-  // A listing that fails or is not JSON (an older server, a proxy page) falls back to the snapshot too.
-  return (await servedModel(EARS).catch(() => null)) ?? earsSnapshot();
-}
-
-function earsSnapshot(): string {
-  const root = join(HOME, ".cache/huggingface/hub/models--LiquidAI--LFM3-Omni-2B-MLX-4bit/snapshots");
-  const snap = existsSync(root) ? readdirSync(root).filter(n => !n.startsWith(".")).sort()[0] : undefined;
-  if (!snap) throw new Error(`no ears model in ${root}: run ./serve-ears.sh once to download it`);
-  return join(root, snap) + "/";
-}
-
 export const SYSTEM = systemFor();
-
-
-/** Speech to text from WAV bytes, kept in memory: recordings never touch the disk. */
-export async function transcribe(wav: Uint8Array, model: string): Promise<string> {
-  const data = Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength).toString("base64");
-  const r = await fetch(`${EARS}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      model, temperature: 0, max_tokens: 300,
-      messages: [
-        { role: "system", content: "Perform ASR in English." },
-        { role: "user", content: [{ type: "input_audio", input_audio: { data, format: "wav" } }] },
-      ],
-    }),
-  });
-  if (!r.ok) throw new Error(`ears ${r.status}: ${await r.text()}`);
-  return String((await r.json()).choices[0].message.content ?? "").trim();
-}
 
 /**
  * The persona's voice: an agent-voice VoiceDesign voice, designed from its description on every call.
@@ -384,13 +353,16 @@ async function turn(heard: string, brainId: string, tEnd: number, tStt0: number,
 }
 
 const SERVICES = [
-  { name: "ears", url: `${EARS}/v1/models`, hint: "run ./serve-ears.sh" },
   { name: "brain", url: `${BRAIN}/v1/models`, hint: "start your local model server (OpenAI-compatible, port 8000)" },
   { name: "mouth", url: `${MOUTH}/health`, hint: "install agent-voice (agent-voice/setup/setup.sh)" },
 ];
 
-/** All three servers answer, or the first that does not is named with how to start it. */
+/** Check the selected input capability before recording anything. */
 export async function preflight() {
+  if (!(await earsReady())) {
+    console.error(`Ears (${ears.backend}) unavailable at ${ears.health} — ${ears.hint}`);
+    process.exit(1);
+  }
   const up = await Promise.all(SERVICES.map(s => fetch(s.url, { signal: AbortSignal.timeout(5000) }).then(r => r.ok, () => false)));
   const down = SERVICES.find((_, i) => !up[i]);
   if (down) { console.error(`${down.name} is not answering at ${down.url} — ${down.hint}`); process.exit(1); }
@@ -471,9 +443,10 @@ if (import.meta.main) {
         await prev; // a cut-off reply finishes unwinding first
         if (ctl.signal.aborted) return;
         const tStt0 = performance.now();
-        const heard = await transcribe(wav, earsId);
+        const heard = await transcribe(wav, earsId, ctl.signal);
+        if (!heard || ctl.signal.aborted) return;
         await turn(heard, brainId, tEnd, tStt0, performance.now(), ctl.signal);
-      })().catch(e => console.error(`\nturn failed: ${e}`)).finally(() => {
+      })().catch(e => { if (!ctl.signal.aborted) console.error(`\nturn failed: ${e}`); }).finally(() => {
         if (current === ctl) { current = null; ready(); }
       });
     };
