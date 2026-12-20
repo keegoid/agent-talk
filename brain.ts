@@ -47,7 +47,7 @@ export async function brainModel(): Promise<string> {
 }
 
 /** Text deltas from an OpenAI-style SSE stream; bad lines skipped. */
-export async function* deltas(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+export async function* deltas(body: NonNullable<Response["body"]>): AsyncGenerator<string> {
   for await (const line of readLines(body.pipeThrough(new TextDecoderStream()).getReader())) {
     if (!line.startsWith("data: ") || line.includes("[DONE]")) continue;
     try {

@@ -53,13 +53,14 @@ export function wavClip(bytes: Uint8Array): Clip {
 export function cutSentences(buffer: string): [string[], string] {
   const out: string[] = [];
   let rest = buffer;
-  const re = /^([\s\S]*?[.!?…]["')\]*_]*)(\s+)/;
+  const re = /^[\s\S]*?[.!?…]["')\]*_]*\s+/;
   for (let m = rest.match(re); m; m = rest.match(re)) {
-    if (m[1].trim().length >= 12 || out.length > 0) out.push(m[1].trim());
+    const sentence = m[0].trim();
+    if (sentence.length >= 12 || out.length > 0) out.push(sentence);
     else { // too short to say alone ("Yes."): keep it with the next sentence
       const next = rest.slice(m[0].length).match(re);
       if (!next) break;
-      out.push(`${m[1].trim()} ${next[1].trim()}`);
+      out.push(`${sentence} ${next[0].trim()}`);
       rest = rest.slice(m[0].length + next[0].length);
       continue;
     }
