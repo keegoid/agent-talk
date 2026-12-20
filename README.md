@@ -3,7 +3,7 @@
 Talk out loud with your AI agent on a Mac, fully offline if you want: hold space while you speak, let go, and it answers in its own voice about a second later. Use it at the Mac or from your phone on the same Wi-Fi.
 
 ```
-you ── mic ──▶ ears (LFM3-Omni-2B, local) ──▶ brain ──▶ mouth (agent-voice, local) ──▶ speaker
+you ── mic ──▶ ears (agent-voice Whisper) ──▶ brain ──▶ mouth (agent-voice, local) ──▶ speaker
                                               │
                          Talk:  local Qwen (fast, no tools, offline)
                          Work:  Hermes · local Qwen (offline)  ·  Claude Code · Opus  ·  Codex · GPT Sol
@@ -31,7 +31,7 @@ If you already installed agent-voice with agent-voice-setup, you have the voice;
 
 ## Quickstart
 
-One command. Needs macOS on Apple Silicon; plan on **48 GB of memory or more** for the recommended local brain (measured: brain 21 GB, mouth 8 GB, ears 2 GB) and about an hour the first time, mostly downloads (the brain alone is about 20 GB).
+One command. Needs macOS on Apple Silicon; plan on **48 GB of memory or more** for the recommended local brain and about an hour the first time, mostly downloads (the brain alone is about 20 GB).
 
 ```bash
 git clone https://github.com/keegoid/agent-talk && cd agent-talk && ./setup.sh
@@ -43,7 +43,7 @@ It checks each piece and, for anything missing, gives you options instead of gue
 |---|---|
 | Tools | Install `uv`, `sox`, `ffmpeg` with Homebrew (and Bun, if needed) |
 | Mouth | Clone [agent-voice](https://github.com/keegoid/agent-voice) next to agent-talk and run its setup, with or without Claude Code voice cues |
-| Ears | Download LFM3-Omni-2B and keep it running in the background (a LaunchAgent), start it only until you log out, or skip |
+| Ears | Check that agent-voice accepts in-memory Whisper turns. LFM3 setup is optional |
 | Brain | Install vllm-mlx with Qwen3.6-35B and keep it running, run it only until you log out, or skip and use your own OpenAI-compatible server (`AGENT_TALK_BRAIN`) |
 | Your agent | Name it, pick its voice and personality (it can play each one introducing itself) |
 | Self-test | One spoken turn, with timings |
@@ -63,12 +63,10 @@ Then talk: `bun talk.ts` at the Mac, or `bun phone.ts` for your phone. Or run `b
 
    Pick a voice when asked (Enter takes `fig_warm_deadpan`). The voice is designed on every call, which keeps its range and quirks.
 
-2. **Ears.** In this repo:
+2. **Ears.** The same agent-voice service handles Whisper. Install the conversation client:
 
    ```bash
    git clone https://github.com/keegoid/agent-talk && cd agent-talk && bun install
-   uvx --from huggingface_hub hf download LiquidAI/LFM3-Omni-2B-MLX-4bit
-   ./serve-ears.sh &            # first run creates .venv with mlx-vlm; offline after that
    ```
 
 3. **Brain.** Any OpenAI-compatible server on `127.0.0.1:8000`; agent-talk uses the first model it lists. What we run, with thinking off so replies start fast:
@@ -92,6 +90,31 @@ Then talk: `bun talk.ts` at the Mac, or `bun phone.ts` for your phone. Or run `b
    ```
 
 </details>
+
+### Choosing speech recognition
+
+The Mac and phone clients default to Whisper large-v3 on agent-voice at
+`http://127.0.0.1:8880`. Update agent-voice first. Setup checks the
+`stt_turn_format` capability without loading Whisper. The first spoken turn
+can download the model, so try `bun talk.ts --selftest` before going offline.
+The client sends decoded English audio as 16 kHz mono PCM to
+`/v1/audio/turns`. Whisper shares a worker with speech generation and may
+wait for an active synthesis to finish.
+
+For a separate LFM3 worker, set the same option for setup and each launch.
+
+```bash
+export AGENT_TALK_STT=lfm3
+bun setup.ts
+bun talk.ts  # or bun phone.ts
+```
+
+Setup then offers to download LFM3 and run it on port 8890. Existing
+`AGENT_TALK_EARS` URLs keep using LFM3 unless you set
+`AGENT_TALK_STT=whisper`. To restore defaults, unset both variables.
+Changing `AGENT_TALK_MOUTH` alone never redirects recordings. Only point
+`AGENT_TALK_EARS` at a trusted local service. A failed turn is never
+retried through another provider.
 
 Optional: [Work mode](#work-mode-a-brain-with-tools) and [the phone](#phone).
 

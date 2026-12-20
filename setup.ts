@@ -17,13 +17,14 @@ import { homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { ADULT_PRESETS, DEFAULT_PRESET, PERSONA, PERSONA_FILE, PRESETS, STATE_DIR, canonicalPreset, hermesPersonalities } from "./config.ts";
 import { brainModel, qwenStream, systemFor } from "./brain.ts";
+import { ears, earsReady } from "./ears.ts";
 import { synthesizeReply } from "./mouth.ts";   // not talk.ts: that one traps Ctrl-C, and setup must not
 
 // Without a trailing slash, so "${BRAIN}/v1/models" is always one slash.
 const base = (v: string | undefined, d: string) => (v ?? d).replace(/\/+$/, "");
 const BRAIN = base(process.env.AGENT_TALK_BRAIN, "http://127.0.0.1:8000");
 const MOUTH = base(process.env.AGENT_TALK_MOUTH, "http://127.0.0.1:8880");
-const EARS = base(process.env.AGENT_TALK_EARS, "http://127.0.0.1:8890");
+const EARS = ears.url;
 const FILE = PERSONA_FILE;
 const HERE = import.meta.dir;
 const HOME = homedir();
@@ -179,10 +180,14 @@ const PIECES: Piece[] = [
     },
   },
   {
-    name: `ears (LFM3-Omni-2B at ${EARS})`,
-    hint: "./serve-ears.sh",
-    ok: () => up(`${EARS}/v1/models`),
+    name: `ears (${ears.backend === "whisper" ? "agent-voice Whisper" : "LFM3-Omni-2B"} at ${EARS})`,
+    hint: ears.hint,
+    ok: () => earsReady(),
     async fix() {
+      if (ears.backend === "whisper") {
+        if (!(await earsReady())) console.log(`  At ${EARS}, ${ears.hint}. Whisper loads on the first turn.`);
+        return;
+      }
       if (!isLocal(EARS, 8890)) return elsewhere("AGENT_TALK_EARS", EARS, 8890);
       const pick = choose("The ears (speech-to-text) are not running.", [
         "Keep them running in the background, now and after login (recommended)",
