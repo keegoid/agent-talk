@@ -91,7 +91,7 @@ test("the startup persona line names the persona and the personality it picked",
   const { personaLine } = require("./config.ts");
   const base = { name: "Ada", user: "Sam", voice: "v", adult: true, catchphrase: "", codeDirs: [], workNotes: "" };
   expect(personaLine({ ...base, personality: "teacher" })).toBe("persona: Ada · teacher");
-  const cfg = { agent: { personalities: { my_persona: "You are Fig." } } };
+  const cfg = { agent: { personalities: { my_persona: "You are Ada." } } };
   expect(personaLine({ ...base, personality: { hermes: "my_persona" } }, cfg)).toBe("persona: Ada · my_persona (from Hermes)");
   expect(personaLine({ ...base, personality: { hermes: "gone" } }, cfg)).toBe('persona: Ada · blackmarket (Hermes has no "gone")');
   expect(personaLine({ ...base, personality: "You are terse and kind." })).toBe("persona: Ada · custom personality");

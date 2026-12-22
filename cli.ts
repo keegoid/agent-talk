@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
  * One command for agent-talk. A profile is a folder holding a persona.json (and, through its "home" field, where
- * that persona's state lives), so a deployment such as Fig's keeps its persona in its own repo and needs no env vars.
+ * that persona's state lives). A deployment can keep its persona in its own repo, separate from private runtime
+ * state, without needing environment variables.
  *
  *   agent-talk [--profile <dir>] talk [args]            talk at the Mac (same arguments as talk.ts)
  *   agent-talk [--profile <dir>] phone [args]           talk from your phone (same arguments as phone.ts)

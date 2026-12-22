@@ -209,6 +209,27 @@ In this mode the server listens on `127.0.0.1` only, skips the local certificate
 - Phone setup: the one-time certificate download on `:8080` is plain HTTP, so always compare the SHA-256 fingerprint the Mac prints with the one the phone shows before trusting it, and stop `--setup` once the phone is done.
 - Recordings and synthesized replies live in a temp folder that is deleted after each turn and on exit.
 
+## Contributing
+
+Use a topic branch and standard Git/GitHub commands, or your preferred
+contributor tools. Fork the repository if you need push access and commit with
+your configured identity. Open a pull request describing the change and the
+checks you ran. Keep personal persona files, credentials, and runtime state
+outside tracked source.
+
+Install the locked dependencies with `bun install --frozen-lockfile`. These
+checks use mocked services or temporary local servers and do not open the
+microphone or speakers:
+
+```bash
+bun run typecheck
+bun test config.test.ts brains.test.ts ears.test.ts ptt.test.ts phone.test.ts
+bun cli.ts --help
+```
+
+Run `bun test` for the complete suite on macOS with SoX installed; it includes
+audio playback checks.
+
 ## License
 
 Apache-2.0.
